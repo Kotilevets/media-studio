@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru" data-composition-variables='[
+  {"id":"headline","type":"string","label":"Заголовок","maxLength":26,"default":"Исправляем одну сцену"},
+  {"id":"detail","type":"string","label":"Пояснение","maxLength":45,"default":"Остальные берём из кэша."},
+  {"id":"callout","type":"string","label":"Выноска","maxLength":22,"default":"Новый рендер"}
+]'>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <title>Выноска на монтажной шкале</title>
+    <!-- The HyperFrames runtime supplies this pinned GSAP build. -->
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Studio Sans";
+        src: local("Inter Regular"), local("Inter-Regular"), local("DejaVu Sans");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Studio Sans";
+        src: local("Inter Bold"), local("Inter-Bold"), local("DejaVu Sans Bold");
+        font-weight: 700;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; }
+      #root {
+        position: relative; width: 100%; height: 100%;
+        font-family: "Studio Sans", sans-serif; color: #f8fafc;
+      }
+      #ground {
+        position: absolute; inset: 0;
+        background: radial-gradient(ellipse at 50% 65%, #152e4a, transparent 52%),
+                    linear-gradient(125deg, #0f172a 20%, #080f1f);
+      }
+      #explainer { position: absolute; inset: 0; }
+      #copy { position: absolute; left: 152px; top: 126px; width: 1616px; }
+      #rule { width: 128px; height: 7px; background: #38bdf8; margin-bottom: 30px; }
+      h1 { font-size: 98px; line-height: 1.12; letter-spacing: -0.045em; }
+      #detail { margin-top: 21px; font-size: 48px; line-height: 1.2; color: #bfcee4; }
+      #track { position: absolute; top: 409px; left: 152px; }
+      #callout {
+        position: absolute; left: 400px; width: 1120px; top: 803px;
+        font-size: 44px; font-weight: 700; text-align: center;
+        letter-spacing: -0.02em; color: #7dd3fc;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="4" data-width="1920" data-height="1080">
+      <div id="ground"></div>
+      <div id="explainer" class="clip" data-start="0" data-duration="4" data-track-index="1" data-track-kind="graphics">
+        <div id="copy">
+          <div id="rule"></div>
+          <h1 data-var-text="headline">Исправляем одну сцену</h1>
+          <p id="detail" data-var-text="detail">Остальные берём из кэша.</p>
+        </div>
+        <svg id="track" width="1616" height="385" viewBox="0 0 1616 385" aria-hidden="true">
+          <defs>
+            <pattern id="ticks" width="40.4" height="32" patternUnits="userSpaceOnUse">
+              <path d="M1 0V25 M11 13V25 M21 13V25 M31 13V25" stroke="#68819e" stroke-width="2"/>
+            </pattern>
+            <linearGradient id="active" x1="0" y1="0" x2="1" y2="1">
+              <stop stop-color="#7dd3fc"/><stop offset="1" stop-color="#38bdf8"/>
+            </linearGradient>
+            <clipPath id="wipe"><rect id="reveal" x="652" y="58" width="0" height="223"/></clipPath>
+          </defs>
+          <rect y="0" width="1616" height="26" fill="url(#ticks)"/>
+          <g id="scenes" fill="#162844" stroke="#405477" stroke-width="2">
+            <rect x="1" y="59" width="310" height="221" rx="14"/>
+            <rect x="327" y="59" width="310" height="221" rx="14"/>
+            <rect x="653" y="59" width="310" height="221" rx="14"/>
+            <rect x="979" y="59" width="310" height="221" rx="14"/>
+            <rect x="1305" y="59" width="310" height="221" rx="14"/>
+          </g>
+          <path id="cached" stroke="#90a6c8" stroke-width="6" stroke-linecap="round"/>
+          <g clip-path="url(#wipe)">
+            <rect x="652" y="58" width="312" height="223" rx="14" fill="url(#active)"/>
+            <path id="updated" stroke="#0c3657" stroke-width="6" stroke-linecap="round"/>
+          </g>
+          <g id="head">
+            <path d="M0 37V299" stroke="#f8fafc" stroke-width="4"/>
+            <path d="M-12 25H12V36L0 48L-12 36Z" fill="#f8fafc"/>
+          </g>
+          <path id="leader" d="M808 308V374" stroke="#7dd3fc" stroke-width="3" stroke-dasharray="66"/>
+          <circle id="pin" cx="808" cy="308" r="7" fill="#7dd3fc"/>
+        </svg>
+        <p id="callout" data-var-text="callout">Новый рендер</p>
+      </div>
+    </div>
+    <script>
+      // Draw fixed, illustrative waveforms. Only the third segment is replaced.
+      function waveform(index, phase) {
+        let path = "";
+        for (let i = 0; i < 29; i++) {
+          const x = index * 326 + 16 + i * 10;
+          const envelope = Math.sin(Math.PI * i / 28);
+          const amplitude = Math.abs(Math.sin(i * 0.24 + phase) * Math.cos(i * 1.43 + phase));
+          const height = Math.round(5 + envelope * (17 + amplitude * 71));
+          path += `M${x} ${170 - height}v${height * 2}`;
+        }
+        return path;
+      }
+      document.getElementById("cached").setAttribute("d",
+        [0, 1, 2, 3, 4].map(index => waveform(index, index * 1.26)).join(""));
+      document.getElementById("updated").setAttribute("d", waveform(2, 0.84));
+
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#rule", { scaleX: 0.32, transformOrigin: "left center" },
+        { scaleX: 1, duration: 0.62, ease: "power3.out" }, 0);
+      tl.fromTo("#detail", { opacity: 0.5, y: 12 }, { opacity: 1, y: 0, duration: 0.58, ease: "power3.out" }, 0);
+      // Traverse 640 px, dwell on the 312 px edit, then resume playback.
+      tl.fromTo("#head", { x: 12 }, { x: 652, duration: 1, ease: "power1.inOut" }, 0);
+      tl.fromTo("#head", { x: 652 }, { x: 964, duration: 1.5, ease: "none", immediateRender: false }, 1);
+      tl.fromTo("#reveal", { attr: { width: 0 } }, { attr: { width: 312 }, duration: 1.5, ease: "none" }, 1);
+      tl.fromTo("#pin", { opacity: 0 }, { opacity: 1, duration: 0.18 }, 0.8);
+      tl.fromTo("#leader", { strokeDashoffset: 66 }, { strokeDashoffset: 0, duration: 0.38, ease: "power2.out" }, 0.92);
+      tl.fromTo("#callout", { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: 0.38, ease: "power2.out" }, 1.04);
+      tl.fromTo("#head", { x: 964 }, { x: 1604, duration: 1.5, ease: "power2.inOut", immediateRender: false }, 2.5);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

@@ -1,0 +1,25 @@
+# Separate compose project: it does not change docker-compose.yml, ms-studio or ms-tts.
+# Start:  bash desktop/start.sh      Stop: docker compose -f docker-compose.desktop.yml down
+name: media-studio-desktop
+services:
+  desktop:
+    container_name: ms-desktop
+    build:
+      context: ./desktop
+      dockerfile: Dockerfile.desktop
+    mem_limit: 3500m
+    memswap_limit: 5g
+    cpus: 4
+    shm_size: 1gb
+    init: true
+    restart: "no"
+    # no ports on purpose: nothing is exposed (screenshots and clips go through /workspace)
+    environment:
+      DISPLAY: ":99"
+      MOZ_DISABLE_CONTENT_SANDBOX: "1"
+      GDK_BACKEND: x11
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ./workspace:/workspace
+      - ./desktop:/desktop
+    entrypoint: ["bash", "/desktop/entrypoint.sh"]

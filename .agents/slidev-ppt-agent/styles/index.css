@@ -1,0 +1,9 @@
+/* Studio addition, not part of the upstream repository.
+   The composer skill writes a `css:` list into the headmatter. Slidev 53 takes
+   it for the name of a CSS engine ("Unsupported Atomic CSS engine") and loads
+   none of the listed files. Slidev does load styles/index.css of the deck
+   folder, so the design system reaches a deck through this file. Copy this
+   folder into the deck next to design-system/. */
+@import '../design-system/styles/global-tokens.css';
+@import '../design-system/styles/page-classes.css';
+@import '../design-system/styles/animation-presets.css';

@@ -1,0 +1,13 @@
+[wsl2]
+memory=9GB
+processors=12
+swap=8GB
+# No swapFile line on purpose: the default location under %USERPROFILE% is
+# writable. A path in the root of C: (C:\\wsl-swap.vhdx) needs administrator
+# rights; WSL then starts without any swap and reports no error in Linux.
+# After `wsl --shutdown`, verify inside Ubuntu: `swapon --show` or `free -h`.
+localhostForwarding=true
+
+[experimental]
+autoMemoryReclaim=gradual
+sparseVhd=true

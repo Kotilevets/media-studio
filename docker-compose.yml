@@ -1,0 +1,95 @@
+name: media-studio
+# The services do not restart on their own (restart: "no") on purpose. Docker
+# Desktop does not keep bind mounts of WSL folders across an engine restart: a
+# container that it starts by itself after a reboot can see EMPTY folders in
+# place of the project (seen on 2026-12-02 with the voice folder). Start the
+# studio with `bash scripts/start.sh`, which creates the containers anew; the
+# optional systemd unit (scripts/install-autostart.sh) runs it at boot.
+services:
+  tts:
+    container_name: ms-tts
+    build:
+      context: .
+      dockerfile: tts/Dockerfile.tts
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    mem_limit: 4800m
+    memswap_limit: 7g
+    cpus: 4
+    init: true
+    restart: "no"
+    ports: ["127.0.0.1:8004:8004"]
+    environment:
+      QWEN_TTS_MODEL: ${QWEN_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-Base}
+      MODEL_IDLE_UNLOAD_SEC: ${MODEL_IDLE_UNLOAD_SEC:-180}
+      GPU_LOCK_FILE: /gpu-lock/heavy.lock
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      OMP_NUM_THREADS: "4"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ./workspace/brand/voice:/voices:ro
+      - tts-hf-cache:/root/.cache/huggingface
+      - gpu-lock:/gpu-lock
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8004/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 90s
+
+  studio:
+    container_name: ms-studio
+    build:
+      context: .
+      dockerfile: studio/Dockerfile.studio
+    mem_limit: 4g
+    memswap_limit: 6g
+    cpus: 6
+    shm_size: 1gb
+    init: true
+    restart: "no"
+    depends_on:
+      tts: {condition: service_healthy}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "127.0.0.1:3030:3030"
+      - "127.0.0.1:4173:4173"
+      - "127.0.0.1:8090:8090"
+    environment:
+      WORKSPACE: /workspace
+      STUDIO_HELPERS_DIR: /opt/studio-helpers
+      TTS_BASE_URL: http://tts:8004
+      TTS_PROVIDER: ${TTS_PROVIDER:-local}
+      DEMO_APP_URL: ${DEMO_APP_URL:-http://127.0.0.1:8090/demo}
+      STUDIO_MCP_TOKEN: ${STUDIO_MCP_TOKEN:-}
+      GPU_LOCK_FILE: /gpu-lock/heavy.lock
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      V2_NO_CLOUD: "1"
+      NODE_OPTIONS: --max-old-space-size=2048
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ./workspace:/workspace
+      - ./studio-mcp:/opt/studio-mcp:ro
+      - ./studio/helpers:/opt/studio-helpers:ro
+      - ${TARGET_PROJECT_DIR:-./empty-project}:/project:ro
+      - gpu-lock:/gpu-lock
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu, video]}]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  tts-hf-cache:
+  gpu-lock:

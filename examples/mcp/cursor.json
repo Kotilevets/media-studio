@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "studio": { "url": "http://localhost:8090/mcp", "headers": { "Authorization": "Bearer ${env:STUDIO_MCP_TOKEN}" } }
+  }
+}

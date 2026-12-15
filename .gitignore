@@ -1,0 +1,26 @@
+.env
+.env.*
+!.env.example
+.mcp.json
+/.codex/
+/.cursor/
+/opencode.json
+/.claude/
+/CLAUDE.md
+/.local-run/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Keep only the starter brand guide in version control.
+/workspace/*
+!/workspace/brand/
+/workspace/brand/*
+!/workspace/brand/brand.md
+.validation/
+.install-backups/
+.install-incoming/
+.install-manifest.json
+!.gitkeep
+studio/motion/dist/
+preview/

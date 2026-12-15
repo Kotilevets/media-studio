@@ -1,0 +1,41 @@
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True OMP_NUM_THREADS=4
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg sox libsox-fmt-all libsndfile1 curl && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY tts/requirements.txt ./requirements.txt
+# Keep the large CUDA/apt layers reusable when changing the package index.
+# Torch and torchaudio are already installed in the base image and pinned below;
+# a second CUDA package index is unnecessary for the remaining dependencies.
+ARG PIP_INDEX_URL=https://pypi.org/simple
+# Two build-time safeguards, both found on the target laptop:
+# 1. Some networks reset TLS for a part of an index host's addresses, so pip
+#    fails or succeeds at random. Each index host is pinned to an address that
+#    completes a TLS handshake. /etc/hosts edits are not stored in the image.
+# 2. The base image already fails `pip check` (its own ninja package), so only
+#    conflicts that this installation introduces stop the build.
+RUN --mount=type=cache,id=media-studio-tts-pip,target=/root/.cache/pip,sharing=locked \
+    set -eu; \
+    index_host=$(printf '%s' "${PIP_INDEX_URL}" | sed -E 's#^https?://([^/:]+).*#\1#'); \
+    for host in "$index_host" files.pythonhosted.org; do \
+      for address in $(getent ahostsv4 "$host" | awk '{print $1}' | sort -u); do \
+        if curl --silent --max-time 8 --output /dev/null --resolve "$host:443:$address" "https://$host/"; then \
+          { printf '%s %s\n' "$address" "$host" >> /etc/hosts; } 2>/dev/null || true; \
+          echo "package index: $host -> $address"; break; \
+        fi; \
+      done; \
+    done; \
+    python -m pip check > /tmp/pip-check.base 2>&1 || true; \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip install \
+      --index-url "${PIP_INDEX_URL}" --retries 8 --timeout 90 -r requirements.txt; \
+    python -m pip check > /tmp/pip-check.new 2>&1 || true; \
+    if grep -v -x -F -f /tmp/pip-check.base /tmp/pip-check.new | grep -v -x 'No broken requirements found.' | grep .; then \
+      echo 'FAIL: this installation introduced the dependency conflicts listed above.' >&2; exit 1; \
+    fi; \
+    rm -f /tmp/pip-check.base /tmp/pip-check.new; \
+    python -c "import torch, qwen_tts; assert torch.__version__.startswith('2.5.1')"; \
+    ! python -m pip show flash-attn
+COPY tts/server.py ./server.py
+EXPOSE 8004
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8004", "--workers", "1"]

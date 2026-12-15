@@ -1,0 +1,98 @@
+/*
+  Animation Strategy (page-type → transition / reveal):
+  Cover: fade-out, no v-click | TOC: fade-out, v-clicks on cards
+  Content-split: slide-left, left first then right v-click
+  Three-cards: slide-left, v-clicks left-to-right
+  Code-showcase: slide-left, line highlight + right cards v-click
+  Summary: fade-out, v-clicks on recap cards
+
+  Constraints: max 2 reveals/slide, adjacent slides vary transitions,
+  section dividers use fade, content slides use slide-left.
+*/
+
+/* --- Time Tokens --- */
+
+:root {
+  --ppt-duration-fast: 0.25s;
+  --ppt-duration-normal: 0.4s;
+  --ppt-duration-slow: 0.6s;
+  --ppt-easing: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* --- Entrance Animations --- */
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in {
+  animation: fadeIn var(--ppt-duration-normal) var(--ppt-easing) both;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in-up {
+  animation: fadeInUp var(--ppt-duration-normal) var(--ppt-easing) both;
+}
+
+@keyframes slideUp {
+  from { transform: translateY(40px); }
+  to { transform: translateY(0); }
+}
+.animate-slide-up {
+  animation: slideUp var(--ppt-duration-normal) var(--ppt-easing) both;
+}
+
+@keyframes scaleIn {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-scale-in {
+  animation: scaleIn var(--ppt-duration-normal) var(--ppt-easing) both;
+}
+
+/* --- Emphasis Animations --- */
+
+@keyframes pulseSubtle {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
+}
+.animate-pulse-subtle {
+  animation: pulseSubtle 2s ease-in-out infinite;
+}
+
+@keyframes highlightFlash {
+  0% { box-shadow: 0 0 0 0 rgba(var(--ppt-primary-rgb, 100, 100, 255), 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(var(--ppt-primary-rgb, 100, 100, 255), 0); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--ppt-primary-rgb, 100, 100, 255), 0); }
+}
+.animate-highlight-flash {
+  animation: highlightFlash 0.6s ease-out;
+}
+
+/* --- Exit Animation --- */
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.animate-fade-out {
+  animation: fadeOut var(--ppt-duration-normal) var(--ppt-easing) both;
+}
+
+/* --- Reduced Motion Fallback --- */
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-fade-in-up,
+  .animate-slide-up,
+  .animate-scale-in,
+  .animate-fade-out,
+  .animate-pulse-subtle,
+  .animate-highlight-flash {
+    animation-duration: 0.01s !important;
+    transition-duration: 0.01s !important;
+  }
+}

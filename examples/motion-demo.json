@@ -1,0 +1,41 @@
+{
+  "project_slug": "studio-motion-demo",
+  "mode": "remotion",
+  "layout": "full",
+  "fps": 30,
+  "pause_ms": 0,
+  "scenes": [
+    {
+      "id": "opening", "silent": true, "duration_sec": 3,
+      "motion": {
+        "template": "title", "title": "Media Studio 2.0",
+        "subtitle": "Как устроен этот ролик"
+      }
+    },
+    {
+      "id": "timing", "silent": true, "duration_sec": 5,
+      "motion": {
+        "template": "chart", "title": "Четыре сцены за 16 секунд",
+        "subtitle": "Длительность каждой сцены в секундах",
+        "data": [
+          {"label": "Заставка", "value": 3},
+          {"label": "Диаграмма", "value": 5},
+          {"label": "Монтаж", "value": 4},
+          {"label": "3D-анимация", "value": 4}
+        ]
+      }
+    },
+    {
+      "id": "edit", "mode": "brag_hyperframes", "silent": true, "duration_sec": 4,
+      "composition_dir": "/workspace/videos/studio-motion-demo/src/gsap-callout"
+    },
+    {
+      "id": "closing", "silent": true, "duration_sec": 4,
+      "motion": {
+        "template": "orbit", "title": "Движение в 3D",
+        "subtitle": "Three.js рассчитывает положение объектов для каждого кадра.",
+        "accent": "#56d3e6"
+      }
+    }
+  ]
+}

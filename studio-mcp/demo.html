@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Media Studio Demo</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#e2e8f0;font:24px Inter,'DejaVu Sans',sans-serif}
+header{padding:30px 64px;border-bottom:1px solid #334155;display:flex;justify-content:space-between}header b{color:#38bdf8}
+main{max-width:1440px;margin:70px auto;padding:0 40px}small{color:#38bdf8;letter-spacing:.16em}h1{font-size:70px;line-height:1.12;max-width:1000px;margin:24px 0}p{line-height:1.6;color:#94a3b8;max-width:1000px}
+button{border:0;border-radius:14px;background:#38bdf8;color:#082f49;padding:20px 32px;font:700 24px Inter,'DejaVu Sans',sans-serif;cursor:pointer}
+#queue{display:none;margin-top:40px;padding:34px;border:1px solid #334155;border-radius:22px;background:#111d31}
+.row{display:flex;justify-content:space-between;gap:20px;padding:20px;border-bottom:1px solid #334155}.tag{color:#34d399}
+</style><header><b>MEDIA / STUDIO</b><span>Автономное производство медиа</span></header><main>
+<small>СЦЕНАРИЙ → ГОЛОС → ВИДЕО</small><h1>Покажите продукт.<br>Расскажите своим голосом.</h1>
+<p>Сценарий, озвучка, съёмка интерфейса, монтаж и проверка кадров — в одном последовательном процессе.</p>
+<button id="start" onclick="document.querySelector('#queue').style.display='block';this.textContent='Очередь открыта'">Открыть очередь проектов</button>
+<section id="queue"><b>Процесс производства</b><div class="row"><span>01 / Озвучка сцен</span><span class="tag">Готово</span></div><div class="row"><span>02 / Съёмка интерфейса</span><span class="tag">В работе</span></div><div class="row"><span>03 / Монтаж и визуальная проверка</span><span>Следующий этап</span></div></section>
+</main></html>

@@ -1,0 +1,6 @@
+{
+  "mcpServers": {
+    "studio": { "url": "http://localhost:8090/mcp", "headers": { "Authorization": "Bearer ${env:STUDIO_MCP_TOKEN}" } },
+    "presenton": { "url": "http://localhost:5000/mcp", "headers": { "Authorization": "Bearer ${env:PRESENTON_API_KEY}" } }
+  }
+}

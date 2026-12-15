@@ -1,0 +1,453 @@
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -43,6 +43,33 @@
+       retries: 5
+       start_period: 90s
+ 
++  presenton:
++    container_name: ms-presenton
++    image: ghcr.io/presenton/presenton:latest
++    profiles: [decks]
++    mem_limit: 1536m
++    memswap_limit: 3g
++    cpus: 2
++    init: true
++    restart: "no"
++    ports: ["127.0.0.1:5000:80"]
++    environment:
++      LLM: ${LLM:-openai}
++      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
++      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1}
++      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
++      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
++      IMAGE_PROVIDER: ${IMAGE_PROVIDER:-pexels}
++      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
++      PRESENTON_COMMUNITY_ENABLED: "false"
++      CAN_CHANGE_KEYS: "false"
++      PRESENTON_PUBLIC_URL: http://localhost:5000
++      AUTH_USERNAME: ${PRESENTON_AUTH_USERNAME:-admin}
++      AUTH_PASSWORD: ${PRESENTON_AUTH_PASSWORD:-}
++    volumes:
++      - ./workspace/decks/presenton:/app_data
++      - ./workspace/brand:/brand:ro
++
+   studio:
+     container_name: ms-studio
+     build:
+@@ -66,6 +93,9 @@
+       STUDIO_HELPERS_DIR: /opt/studio-helpers
+       TTS_BASE_URL: http://tts:8004
+       TTS_PROVIDER: ${TTS_PROVIDER:-local}
++      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
++      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
++      ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_multilingual_v2}
+       DEMO_APP_URL: ${DEMO_APP_URL:-http://127.0.0.1:8090/demo}
+       STUDIO_MCP_TOKEN: ${STUDIO_MCP_TOKEN:-}
+       GPU_LOCK_FILE: /gpu-lock/heavy.lock
+--- a/studio-mcp/tools.mjs
++++ b/studio-mcp/tools.mjs
+@@ -22,11 +22,21 @@
+   if (state.model_loaded !== false) throw new Error('TTS did not confirm that its model was unloaded');
+ }
+ 
+-async function saveSpeech(scene, voice, language, target) {
++async function saveSpeech(scene, provider, voice, language, target) {
+   target = await safePath(target);
+-  const body = { input: scene.tts_text, voice, language, response_format: 'wav' };
+-  const response = await fetch(`${TTS}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' },
+-    body: JSON.stringify(body), signal: AbortSignal.timeout(900_000) });
++  let url, headers, body;
++  if (provider === 'elevenlabs') {
++    const key = process.env.ELEVENLABS_API_KEY, id = process.env.ELEVENLABS_VOICE_ID;
++    if (!key || !id) throw new Error('ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are required');
++    url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(id)}?output_format=mp3_44100_128`;
++    headers = { 'content-type': 'application/json', 'xi-api-key': key };
++    body = { text: scene.tts_text, model_id: process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2' };
++  } else {
++    url = `${TTS}/v1/audio/speech`;
++    headers = { 'content-type': 'application/json' };
++    body = { input: scene.tts_text, voice, language, response_format: 'wav' };
++  }
++  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(900_000) });
+   if (!response.ok) throw new Error(`Speech provider returned HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`);
+   const bytes = Buffer.from(await response.arrayBuffer());
+   if (bytes.length > 60_000_000) throw new Error('Speech provider response exceeds 60 MB');
+@@ -40,7 +50,12 @@
+ 
+ async function providerIdentity(settings) {
+   const provider = settings.provider === 'auto' ? (process.env.TTS_PROVIDER || 'local') : settings.provider;
+-  if (provider !== 'local') throw new Error('TTS_PROVIDER must be local: the ElevenLabs provider was removed (parked/presenton-elevenlabs-2026-12-02/RESTORE.md)');
++  if (provider === 'elevenlabs') {
++    if (!process.env.ELEVENLABS_API_KEY || !process.env.ELEVENLABS_VOICE_ID) throw new Error('Configure ElevenLabs credentials');
++    return { provider, identity: { provider, voice_id: process.env.ELEVENLABS_VOICE_ID,
++      model: process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2', format: 'pcm16-24000-v1' } };
++  }
++  if (provider !== 'local') throw new Error('TTS_PROVIDER must be local or elevenlabs');
+   const response = await fetch(`${TTS}/health`, { signal: AbortSignal.timeout(30000) });
+   if (!response.ok) throw new Error(`TTS health returned ${response.status}`);
+   const health = await response.json();
+@@ -57,7 +72,7 @@
+   let failure;
+   try {
+     return await generateAudio(directory, args, { providerIdentity,
+-      synthesize: (scene, settings, output) => saveSpeech(scene, settings.voice, settings.language, output) });
++      synthesize: (scene, settings, output) => saveSpeech(scene, settings.provider, settings.voice, settings.language, output) });
+   } catch (error) { failure = error; throw error; }
+   finally {
+     if (args.auto_unload !== false) {
+--- a/studio-mcp/server.mjs
++++ b/studio-mcp/server.mjs
+@@ -61,7 +61,7 @@
+   }));
+   register('tts_generate', 'Generate or patch scene speech. Reuse audio by text, model and voice-reference hashes. Preserve scene IDs; scene_updates edits existing scenes only. Timings align to video frames; unload TTS in finally.', {
+     project_slug: id, voice: id.optional(), language: z.string().optional(),
+-    provider: z.enum(['auto', 'local']).optional(), pause_ms: z.number().int().min(0).max(2000).optional(),
++    provider: z.enum(['auto', 'local', 'elevenlabs']).optional(), pause_ms: z.number().int().min(0).max(2000).optional(),
+     fps: z.union([z.literal(30), z.literal(60)]).optional(), reuse_cache: z.boolean().default(true),
+     force_scene_ids: z.array(id).max(50).optional(), auto_unload: z.boolean().default(true),
+     scenes: z.array(z.object({ id, tts_text: z.string().min(1).max(2000), subtitle_text: z.string().min(1).max(2000) })).min(1).max(50).optional(),
+--- a/bootstrap.sh
++++ b/bootstrap.sh
+@@ -5,7 +5,10 @@
+ case "$root" in /mnt/*) echo 'FAIL: extract this project into ~/media-studio on the Linux filesystem.' >&2; exit 1 ;; esac
+ case "$(uname -r | tr '[:upper:]' '[:lower:]')" in *wsl2*|*microsoft-standard*) ;; *) echo 'FAIL: run bootstrap in WSL2 Ubuntu.' >&2; exit 1 ;; esac
+ case "$(findmnt -n -o FSTYPE -T "$root")" in ext2|ext3|ext4|btrfs|xfs) ;; *) echo 'FAIL: the project must use a Linux filesystem.' >&2; exit 1 ;; esac
+-if [ "$#" -gt 0 ]; then echo "Unknown option: $1" >&2; exit 2; fi
++with_presenton=0
++for argument in "$@"; do
++  case "$argument" in --with-presenton) with_presenton=1 ;; *) echo "Unknown option: $argument" >&2; exit 2 ;; esac
++done
+ for command in docker python3; do command -v "$command" >/dev/null || { echo "FAIL: $command is required." >&2; exit 1; }; done
+ docker --version
+ docker compose version
+@@ -19,7 +22,7 @@
+ printf '%s\n' "$gpu" | awk -F, '/NVIDIA GeForce RTX 4060 Laptop GPU/ {if (($2+0)>=7680 && ($2+0)<=8704) ok=1} END {exit !ok}' || {
+   echo 'FAIL: expected RTX 4060 Laptop GPU with about 8 GiB VRAM. Check Docker Desktop WSL2 integration and the Windows driver; do not install Linux NVIDIA drivers.' >&2; exit 1;
+ }
+-mkdir -p workspace/{brand/voice,auth,decks/slidev,videos} .agents/skills .claude empty-project
++mkdir -p workspace/{brand/voice,auth,decks/presenton,decks/slidev,videos} .agents/skills .claude empty-project
+ if [ ! -e .env ]; then (umask 077; cp .env.example .env); fi
+ python3 - <<'PY'
+ from pathlib import Path
+@@ -58,6 +61,17 @@
+ fi
+ export COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false
+ compose=(docker compose)
++if [ "$with_presenton" = 1 ]; then
++  python3 - <<'PY'
++from pathlib import Path
++settings = dict(line.split('=', 1) for line in Path('.env').read_text().splitlines() if '=' in line and not line.startswith('#'))
++if not settings.get('PRESENTON_AUTH_PASSWORD', '').strip():
++    raise SystemExit('FAIL: set PRESENTON_AUTH_PASSWORD in .env before enabling Presenton.')
++if settings.get('LLM', 'openai').strip() in ('ollama', 'lmstudio'):
++    raise SystemExit('FAIL: use an external LLM provider on this 16 GiB host.')
++PY
++  compose+=(--profile decks)
++fi
+ "${compose[@]}" config --quiet
+ # Build sequentially to reduce peak RAM; a second up --build is unnecessary.
+ "${compose[@]}" build tts
+@@ -71,3 +85,8 @@
+ echo 'After a reboot, wsl --shutdown or a Docker Desktop restart: bash scripts/start.sh'
+ echo 'Before starting an MCP agent: set -a; source .env; set +a'
+ echo 'Claude Code: node scripts/connect-claude-code.mjs, run with the Node of the computer where Claude Code runs (see README).'
++echo 'Presenton for Claude Code (run after exporting .env):'
++cat <<'CLAUDE_COMMANDS'
++claude mcp add --transport http --scope project presenton http://localhost:5000/mcp --header 'Authorization: Bearer ${PRESENTON_API_KEY}'
++CLAUDE_COMMANDS
++echo 'Presenton uses the optional decks profile. Stop it before heavy video work if RAM pressure rises.'
+--- a/bootstrap-windows.ps1
++++ b/bootstrap-windows.ps1
+@@ -161,7 +161,7 @@
+         if (-not [IO.File]::Exists($envPath)) { [IO.File]::Copy((Join-Path $script:ProjectRoot '.env.example'), $envPath) }
+         Set-StudioToken -EnvPath $envPath
+         foreach ($directory in @('workspace\brand\voice', 'workspace\videos', 'workspace\auth',
+-            'workspace\decks\slidev', 'empty-project')) {
++            'workspace\decks\slidev', 'workspace\decks\presenton', 'empty-project')) {
+             [void][IO.Directory]::CreateDirectory((Join-Path $script:ProjectRoot $directory))
+         }
+         Invoke-Compose -Arguments @('config', '--quiet')
+--- a/scripts/start.sh
++++ b/scripts/start.sh
+@@ -10,7 +10,12 @@
+ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+ case "$(pwd -P)" in /mnt/*) echo 'FAIL: run the project from ~/media-studio inside Linux.' >&2; exit 1 ;; esac
+ compose=(docker compose)
+-if [ "$#" -gt 0 ]; then echo 'Usage: bash scripts/start.sh' >&2; exit 2; fi
++for argument in "$@"; do
++  case "$argument" in
++    --with-presenton) compose+=(--profile decks) ;;
++    *) echo 'Usage: bash scripts/start.sh [--with-presenton]' >&2; exit 2 ;;
++  esac
++done
+ docker info >/dev/null || { echo 'FAIL: Docker is not reachable. Start Docker Desktop and enable WSL integration for this distribution.' >&2; exit 1; }
+ "${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 300
+ bash scripts/verify-runtime.sh
+--- a/scripts/install-autostart.sh
++++ b/scripts/install-autostart.sh
+@@ -3,17 +3,20 @@
+ # distribution boots. The unit only runs scripts/autostart.sh; it does not stop
+ # the containers and does not change their restart policy.
+ #
+-#   bash scripts/install-autostart.sh            install and enable
+-#   bash scripts/install-autostart.sh --remove   disable and delete the unit
++#   bash scripts/install-autostart.sh                    install and enable
++#   bash scripts/install-autostart.sh --with-presenton   also start the decks profile
++#   bash scripts/install-autostart.sh --remove           disable and delete the unit
+ set -euo pipefail
+ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+ root=$(pwd -P)
+ unit=/etc/systemd/system/media-studio.service
+-usage() { echo 'Usage: bash scripts/install-autostart.sh [--remove]' >&2; exit 2; }
++usage() { echo 'Usage: bash scripts/install-autostart.sh [--with-presenton | --remove]' >&2; exit 2; }
+ remove=0
++extra=''
+ for argument in "$@"; do
+   case "$argument" in
+     --remove) remove=1 ;;
++    --with-presenton) extra=' --with-presenton' ;;
+     *) usage ;;
+   esac
+ done
+@@ -45,7 +48,7 @@
+ RemainAfterExit=yes
+ Environment=HOME=${HOME:-/root}
+ WorkingDirectory=$root
+-ExecStart=/usr/bin/env bash $root/scripts/autostart.sh
++ExecStart=/usr/bin/env bash $root/scripts/autostart.sh$extra
+ 
+ [Install]
+ WantedBy=multi-user.target
+--- a/scripts/verify-runtime.sh
++++ b/scripts/verify-runtime.sh
+@@ -29,4 +29,5 @@
+   curl --fail --silent -X POST http://localhost:8004/v1/unload; echo
+   docker compose exec -T studio flock -w 300 /gpu-lock/heavy.lock node /opt/studio-tests/render-integration.mjs
+ fi
++if docker compose --profile decks ps --status running --services | grep -qx presenton; then curl --fail --silent --head http://localhost:5000; fi
+ echo 'OK: runtime checks passed. Voice synthesis/render quality is checked separately with smoke-demo and inspect_media.'
+--- a/.codex/config.toml
++++ b/.codex/config.toml
+@@ -2,3 +2,9 @@
+ url = "http://localhost:8090/mcp"
+ bearer_token_env_var = "STUDIO_MCP_TOKEN"
+ tool_timeout_sec = 1800
++
++[mcp_servers.presenton]
++url = "http://localhost:5000/mcp"
++bearer_token_env_var = "PRESENTON_API_KEY"
++enabled = false
++tool_timeout_sec = 1800
+--- a/.cursor/mcp.json
++++ b/.cursor/mcp.json
+@@ -1,5 +1,6 @@
+ {
+   "mcpServers": {
+-    "studio": { "url": "http://localhost:8090/mcp", "headers": { "Authorization": "Bearer ${env:STUDIO_MCP_TOKEN}" } }
++    "studio": { "url": "http://localhost:8090/mcp", "headers": { "Authorization": "Bearer ${env:STUDIO_MCP_TOKEN}" } },
++    "presenton": { "url": "http://localhost:5000/mcp", "headers": { "Authorization": "Bearer ${env:PRESENTON_API_KEY}" } }
+   }
+ }
+--- a/opencode.json
++++ b/opencode.json
+@@ -2,6 +2,8 @@
+   "$schema": "https://opencode.ai/config.json",
+   "mcp": {
+     "studio": { "type": "remote", "url": "http://localhost:8090/mcp", "enabled": true,
+-      "headers": { "Authorization": "Bearer {env:STUDIO_MCP_TOKEN}" }, "timeout": 1800000 }
++      "headers": { "Authorization": "Bearer {env:STUDIO_MCP_TOKEN}" }, "timeout": 1800000 },
++    "presenton": { "type": "remote", "url": "http://localhost:5000/mcp", "enabled": false,
++      "headers": { "Authorization": "Bearer {env:PRESENTON_API_KEY}" } }
+   }
+ }
+--- a/.env.example
++++ b/.env.example
+@@ -3,6 +3,20 @@
+ # For an OOM or a tighter budget: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+ MODEL_IDLE_UNLOAD_SEC=180
+ TTS_PROVIDER=local
++ELEVENLABS_API_KEY=
++ELEVENLABS_VOICE_ID=
++ELEVENLABS_MODEL_ID=eleven_multilingual_v2
++LLM=openai
++OPENAI_API_KEY=
++OPENAI_MODEL=gpt-4.1
++ANTHROPIC_API_KEY=
++GOOGLE_API_KEY=
++IMAGE_PROVIDER=pexels
++PEXELS_API_KEY=
++PRESENTON_AUTH_USERNAME=admin
++PRESENTON_AUTH_PASSWORD=
++# Obtain a Presenton user API key after admin setup; required by recent releases.
++PRESENTON_API_KEY=
+ # bootstrap.sh creates a random token when this value is empty.
+ STUDIO_MCP_TOKEN=
+ DEMO_APP_URL=http://127.0.0.1:8090/demo
+--- a/.gitignore
++++ b/.gitignore
+@@ -10,6 +10,7 @@
+ workspace/brand/voice/*.txt
+ workspace/brand/voice/*.bak*
+ workspace/videos/*
++workspace/decks/presenton/*
+ workspace/decks/slidev/*
+ workspace/.inspect/
+ .validation/
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -55,9 +55,10 @@
+ 
+ Privacy claims must state the actual provider boundaries: Qwen synthesis and
+ media files stay local by default, but the agent's external LLM/vision provider
+-receives supplied context/images. A HyperFrames render asks Google Fonts for the
+-font families named in the composition. Do not claim full offline or zero-egress
+-operation. Extracting frames alone is not a passed vision review.
++receives supplied context/images, Presenton uses configured external APIs and
++optional ElevenLabs receives narration text. A HyperFrames render asks Google
++Fonts for the font families named in the composition. Do not claim full offline or
++zero-egress operation. Extracting frames alone is not a passed vision review.
+ 
+ Visually inspect returned images for clipped text, loading screens, overlays,
+ cursor placement, subtitle collisions and unreadable zooms. If defective, fix the
+@@ -74,7 +75,7 @@
+ 
+ | Request | Route |
+ | --- | --- |
+-| Pitch / commercial proposal | The Slidev route of the next row, exported to PDF. PPTX is not available: Presenton was removed on 2026-12-02 (`parked/presenton-elevenlabs-2026-12-02/RESTORE.md`). Say so instead of promising PPTX |
++| Pitch / commercial proposal, PPTX/PDF | Presenton MCP with brand template and UI screenshots; enable the decks profile only as needed |
+ | Technical talk / report | The slide kit of slidev-ppt-agent plus `build_slidev`; see "Slidev decks" below |
+ | 15–25 second code-based teaser / no live UI | `/brag --full` from the isolated video project; inspect `/project` as context, keep all output in that video project; local HyperFrames render, then `v2_control`; see "Teasers" below |
+ | 1–3 minute customer product demo | `tts_generate`, `capture_ui`, `render_video`, `inspect_media`, local `v2_control` |
+@@ -84,6 +85,8 @@
+ image; `.agents/THIRD_PARTY.md` lists what was taken, what was left out and
+ the licences. Do not update them and do not add other skills without the
+ owner's decision. `CLAUDE.md` and `.claude/skills` are compatibility symlinks.
++Enable Presenton in the client's config only when its container is running and
++its API key exists.
+ Use authenticated storage state from `/workspace/auth/<profile>.json` for
+ authorized demos; never print its cookies. Do not submit purchases or destructive
+ product changes merely to make a demonstration.
+--- a/README.md
++++ b/README.md
+@@ -1,14 +1,10 @@
+ # Media Studio
+ 
+ Локальная Docker-студия для WSL2 Ubuntu: Qwen3-TTS с вашим голосом, съёмка UI
+-через headless Chromium, монтаж 1080p, Slidev и локальное версионирование v2.
+-Сценарий и визуальную проверку выполняет ваш агент с внешней LLM и
++через headless Chromium, монтаж 1080p, Slidev, локальное версионирование v2 и
++Presenton. Сценарий и визуальную проверку выполняет ваш агент с внешней LLM и
+ поддержкой MCP/vision; локальная LLM не запускается.
+ 
+-Presenton (колоды PPTX) и озвучка через ElevenLabs убраны 02.12.2026: им нужны
+-ключи внешних сервисов, которых в студии нет. Прежние файлы и порядок возврата:
+-`parked/presenton-elevenlabs-2026-12-02/RESTORE.md`.
+-
+ ## Установка
+ 
+ Проект должен находиться в `~/media-studio` на Linux-диске, не в `/mnt/c`.
+@@ -87,9 +83,19 @@
+ копиями (см. «Навыки агента» ниже); пока они на месте, bootstrap ничего не
+ скачивает.
+ 
+-Работают два контейнера, studio и tts. Их лимиты памяти (4096 и 4800 MiB)
+-являются верхними границами, а не резервированием; TTS выгружается до
+-Chromium/рендера, между ними действует общий `flock`.
++Для Presenton задайте внешний LLM-провайдер и его ключ, IMAGE_PROVIDER и
++соответствующий ключ изображений, а также PRESENTON_AUTH_PASSWORD:
++
++```bash
++bash bootstrap.sh --with-presenton
++```
++
++Presenton включён в профиль `decks`: сумма всех указанных в задании жёстких
++лимитов составляет 10 432 MiB и превышает 9 GiB WSL. По умолчанию работают
++только studio и tts. Лимиты являются верхними границами, а не резервированием;
++TTS выгружается до Chromium/рендера, между ними действует общий `flock`.
++При подготовке презентации избегайте параллельного тяжёлого видеорендера.
++Остановить Presenton: `docker compose --profile decks stop presenton`.
+ 
+ ## Голос и первый запуск
+ 
+@@ -139,8 +145,9 @@
+ Готовы `.codex/config.toml`, `.cursor/mcp.json` и `opencode.json`.
+ Откройте проект как доверенную локальную папку. Studio MCP:
+ `http://localhost:8090/mcp`; здоровье: `http://localhost:8090/health`.
+-В редакторе переменные должны быть унаследованы из терминала либо заданы
+-поддерживаемым им способом.
++Codex/OpenCode по умолчанию не включают Presenton; Cursor подключится к нему
++после запуска профиля и задания PRESENTON_API_KEY. В редакторе переменные
++должны быть унаследованы из терминала либо заданы поддерживаемым им способом.
+ 
+ Для Claude Code (вкладка Code приложения Claude и CLI) студию подключает
+ скрипт; экспортировать `.env` для этого не нужно. Запускайте его тем Node,
+@@ -166,8 +173,18 @@
+ студии, знает, где лежат `AGENTS.md`, брендбук и готовые файлы. Пути
+ `/workspace/...` в ответах инструментов — это `workspace/` этой папки.
+ 
+-Внешняя LLM агента всё равно использует свой API: это не полностью автономная
+-от интернета система.
++Presenton к Claude Code подключается отдельно, после экспорта `.env`:
++
++```bash
++claude mcp add --transport http --scope project presenton http://localhost:5000/mcp --header 'Authorization: Bearer ${PRESENTON_API_KEY}'
++```
++
++В актуальном Presenton CAN_CHANGE_KEYS — устаревшая, игнорируемая переменная.
++Она сохранена в Compose по исходному заданию; права администратора/пользователя
++управляют ключами. После настройки администратора получите пользовательский
++API-ключ Presenton и задайте PRESENTON_API_KEY для MCP. Community отключена.
++Внешние LLM/изображения и опциональный ElevenLabs всё равно используют свои
++API: это не полностью автономная от интернета система.
+ 
+ Первый промпт для подключённого агента:
+ 
+@@ -337,7 +354,7 @@
+ 
+ Python-тестам нужны numpy, fastapi и pydantic; модель и GPU они подменяют,
+ веса не скачиваются. Итог конкретной проверки поставки: `docs/VALIDATION.md`.
+-Браузер, NVENC, Qwen, Slidev и v2 проверяйте в работающем Docker;
++Браузер, NVENC, Qwen, Slidev, v2 и Presenton проверяйте в работающем Docker;
+ проверка синтаксиса не подтверждает совместимость образов или качество голоса.
+ v2 diff адаптируется к доступным CLI-флагам и проксируется с внутреннего
+ loopback на контейнерный :4173. Образы latest и необязательные CLI могут
+--- a/docs/PRODUCT.md
++++ b/docs/PRODUCT.md
+@@ -7,7 +7,7 @@
+ 
+ | Задача | Исполнение |
+ | --- | --- |
+-| Питч / коммерческое предложение | Колода Slidev с экспортом в PDF; PPTX недоступен, пока Presenton убран |
++| Питч / коммерческое предложение | Presenton MCP, брендбук и скриншоты продукта |
+ | Технический доклад | Markdown/Slidev с кодом и диаграммами |
+ | Промо-тизер без UI | brag / локальные HyperFrames-композиции |
+ | Демонстрация продукта | Qwen3-TTS, Playwright, 1080p FFmpeg/NVENC с CPU fallback |
+@@ -24,8 +24,10 @@
+ 
+ | Данные | Граница обработки |
+ | --- | --- |
+-| Эталон голоса и локальный Qwen TTS | Локальная файловая система/GPU; внешнего TTS-провайдера в студии нет |
++| Эталон голоса и локальный Qwen TTS | Локальная файловая система/GPU; по умолчанию эталон не отправляется TTS-провайдеру |
++| Реплики для ElevenLabs, если выбран этот режим | Текст и настроенный voice ID отправляются ElevenLabs; локальный эталон автоматически не загружается |
+ | Контекст кода, описания, скриншоты и кадры vision | Могут передаваться внешнему LLM/vision-провайдеру подключённым агентом |
++| Presenton | Использует настроенные внешние LLM/изображения; Community выключена |
+ | Рендеры, запись UI, куки, версии v2 | Хранятся локально; login/push/cloud render не входят в разрешённый рабочий процесс |
+ 
+ Это система с локальным хранением и локальной озвучкой/монтажом, с внешним
+--- a/docs/SOURCES.md
++++ b/docs/SOURCES.md
+@@ -5,6 +5,7 @@
+ - MCP v1 package used as requested (1.32.2): https://registry.npmjs.org/@modelcontextprotocol/sdk/latest
+ - Stateless Streamable HTTP example: https://github.com/modelcontextprotocol/typescript-sdk/blob/v1.x/src/examples/server/simpleStatelessStreamableHttp.ts
+ - Playwright 1.65.1: https://registry.npmjs.org/playwright/latest
++- Presenton deployment/auth/MCP and ignored CAN_CHANGE_KEYS: https://github.com/presenton/presenton#readme
+ - Slidev export and playwright-chromium dependency: https://sli.dev/guide/exporting.html
+ - v2 CLI install path and save syntax: https://v2.video/
+ - HyperFrames local render CLI: https://github.com/heygen-com/hyperframes/blob/main/docs/packages/cli.mdx
+@@ -22,4 +23,5 @@
+ SDK v1 is the requested maintenance package; the newer split v2 SDK is not
+ silently substituted. The server creates a fresh server/transport per request.
+ Actual image builds and installed CLI help must still be checked on the target
+-WSL machine.
++WSL machine. Presenton's latest authentication may require one-time admin/API-key
++setup, so a bare URL alone does not provide authenticated MCP access.

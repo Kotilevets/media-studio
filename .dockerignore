@@ -1,0 +1,16 @@
+.env
+.git
+**/node_modules
+**/__pycache__
+.validation
+.local-run
+.install-backups
+.install-incoming
+.install-manifest.json
+workspace
+.agents
+parked
+*.tar.gz
+*.zip
+studio/motion/dist
+preview

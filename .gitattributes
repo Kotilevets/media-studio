@@ -1,0 +1,8 @@
+* text=auto eol=lf
+# Keep the reviewed third-party bundles byte-for-byte identical.
+.agents/** -text
+*.ods binary
+*.woff2 binary
+*.wav binary
+*.mp3 binary
+*.ogg binary

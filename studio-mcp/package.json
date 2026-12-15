@@ -1,0 +1,13 @@
+{
+  "name": "media-studio-mcp",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.mjs", "test": "node --test ../tests/*.test.mjs" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^3.25.76",
+    "playwright": "1.65.1"
+  }
+}

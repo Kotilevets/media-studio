@@ -1,0 +1,22 @@
+# ms-desktop: a separate container that records desktop apps (LibreOffice Writer,
+# Zotero 7) on a virtual display. It does not touch the studio or tts images.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive LANG=ru_RU.UTF-8 LC_ALL=ru_RU.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl xz-utils locales tzdata \
+      xvfb openbox xdotool wmctrl x11-utils x11-xserver-utils dbus dbus-x11 ffmpeg \
+      libreoffice-writer libreoffice-calc libreoffice-gtk3 libreoffice-java-common libreoffice-l10n-ru \
+      default-jre-headless \
+      fonts-liberation2 fonts-dejavu-core fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-color-emoji \
+      libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libxtst6 libxt6t64 libx11-xcb1 \
+      libxcomposite1 libxdamage1 libxrandr2 libnss3 libpci3 \
+    && locale-gen ru_RU.UTF-8 && rm -rf /var/lib/apt/lists/*
+# Zotero 7 (official tarball)
+RUN curl -fsSL -A "Mozilla/5.0" -o /tmp/z.tar.xz \
+      "https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64" \
+    && mkdir -p /opt/zotero && tar -xJf /tmp/z.tar.xz -C /opt/zotero --strip-components=1 \
+    && rm /tmp/z.tar.xz && ls /opt/zotero | head -30 && cat /opt/zotero/app/application.ini 2>/dev/null | grep -E '^(Name|Version)='
+# Zotero's LibreOffice add-in, installed for all users of LibreOffice
+RUN find /opt/zotero -iname '*.oxt' | tee /opt/oxt-path.txt; \
+    for f in $(cat /opt/oxt-path.txt); do unopkg add --shared --suppress-license "$f" || echo "unopkg failed for $f"; done; \
+    unopkg list --shared | head -20

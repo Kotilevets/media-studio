@@ -1,0 +1,7 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "studio": { "type": "remote", "url": "http://localhost:8090/mcp", "enabled": true,
+      "headers": { "Authorization": "Bearer {env:STUDIO_MCP_TOKEN}" }, "timeout": 1800000 }
+  }
+}

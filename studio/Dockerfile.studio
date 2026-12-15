@@ -1,0 +1,60 @@
+FROM node:22-bookworm
+ENV DEBIAN_FRONTEND=noninteractive PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    NODE_OPTIONS=--max-old-space-size=2048 V2_NO_CLOUD=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg git curl ca-certificates python3 python3-pip poppler-utils util-linux \
+    fonts-inter fonts-dejavu-core fonts-liberation fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt
+COPY studio-mcp/package.json /opt/package.json
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --omit=dev \
+    && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g @slidev/cli@53.2.1 @slidev/theme-default playwright@1.65.1 playwright-chromium@1.65.1 hyperframes \
+    && /opt/node_modules/.bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright
+RUN curl --fail --silent --show-error --location https://v2.video/install.sh -o /tmp/v2-install.sh \
+    && sh /tmp/v2-install.sh \
+    && install -D /root/.local/bin/v2 /usr/local/libexec/v2-real \
+    && rm -f /root/.local/bin/v2 /tmp/v2-install.sh
+# Optional: no Kokoro/Whisper weights are fetched and no CUDA ONNX build is installed.
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install -g explainroo --omit=optional \
+    || printf '%s\n' 'Optional explainroo installation failed; Qwen, Playwright and FFmpeg remain available.'
+RUN git config --global user.name 'Media Studio' \
+    && git config --global user.email 'media-studio@localhost' \
+    && mkdir -p /opt/studio /gpu-lock \
+    && ln -s /opt/studio-helpers /opt/studio/helpers
+# HyperFrames wants its own Chrome Headless Shell and, finding none, downloads
+# about 280 MB into the container on the first render. Playwright already ships
+# that binary, so HyperFrames is pointed at it through a path that does not
+# change with the Playwright revision. HYPERFRAMES_SKIP_SKILLS keeps
+# `hyperframes init` from installing third-party agent skills on its own.
+RUN shell="$(find /ms-playwright -type f -name chrome-headless-shell | head -n 1)" \
+    && test -x "$shell" \
+    && ln -s "$(dirname "$shell")" /opt/chrome-headless-shell \
+    && /opt/chrome-headless-shell/chrome-headless-shell --version
+ENV HYPERFRAMES_BROWSER_PATH=/opt/chrome-headless-shell/chrome-headless-shell \
+    HYPERFRAMES_SKIP_SKILLS=1 DO_NOT_TRACK=1
+# The slide kit in .agents/slidev-ppt-agent draws <mdi-...> icons and offers the
+# seriph theme. Without the icon collection a slide shows "An error occurred on
+# this slide" and the export still reports success. The versions are pinned.
+RUN npm install -g --no-audit --no-fund @iconify-json/mdi@1.2.3 @slidev/theme-seriph@0.25.0
+# extract-audio-data.py of the media-use skill (per-frame audio data for
+# audio-reactive motion in teasers) needs numpy. The helper is run from the copy
+# that ships inside the hyperframes package of this image: AGENTS.md, "Teasers".
+RUN apt-get update && apt-get install -y --no-install-recommends python3-numpy \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/studio/motion
+COPY studio/motion/package*.json ./
+RUN npm ci --no-audit --no-fund --ignore-scripts
+COPY studio/motion/ ./
+RUN npm run build
+ENV STUDIO_MOTION_DIR=/opt/studio/motion
+COPY studio/v2-wrapper.sh /usr/local/bin/v2
+COPY studio/helpers /opt/studio-helpers
+COPY studio-mcp /opt/studio-mcp
+COPY scripts/smoke-demo.mjs /opt/studio-scripts/smoke-demo.mjs
+COPY tests /opt/studio-tests
+RUN chmod +x /usr/local/bin/v2 && v2 --version
+WORKDIR /workspace
+EXPOSE 3030 4173 8090
+CMD ["node", "/opt/studio-mcp/server.mjs"]

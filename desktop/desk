@@ -1,0 +1,21 @@
+#!/bin/bash
+# Usage (from the host):  docker exec ms-desktop /desktop/desk <command> ...
+#   ready                  wait until display/WM are up
+#   make-doc               build /tmp/desk/test.odt from /desktop/docs/test.html (LibreOffice headless)
+#   apps-start             start Zotero and Writer (test.odt)
+#   apps-stop              close both
+#   shot <name>            screenshot -> $SHOTDIR/<name>.png
+#   rec-start <name> / rec-stop     record the display -> $CLIPDIR/<name>.mp4 (set PROJECT=<studio project>)
+#   run <scenario.sh>      run a scripted session from /desktop/scenarios/
+. /desktop/lib.sh
+case "$1" in
+  ready) for i in $(seq 1 60); do [ -f /tmp/desk/ready ] && exit 0; sleep 1; done; exit 1;;
+  make-doc) soffice --headless --convert-to odt --outdir /tmp/desk /desktop/docs/test.html >/dev/null 2>&1; mv /tmp/desk/test.odt /tmp/desk/test.odt 2>/dev/null; ls -la /tmp/desk/test.odt;;
+  apps-start) start_zotero; start_writer /tmp/desk/test.odt;;
+  apps-stop) pkill -f /opt/zotero/zotero; pkill -f soffice.bin; sleep 2;;
+  shot) shot "$2";;
+  rec-start) rec_start "$2";;
+  rec-stop) rec_stop;;
+  run) bash "/desktop/scenarios/$2";;
+  *) sed -n '2,10p' "$0";;
+esac

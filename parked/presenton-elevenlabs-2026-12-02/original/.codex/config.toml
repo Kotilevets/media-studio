@@ -1,0 +1,10 @@
+[mcp_servers.studio]
+url = "http://localhost:8090/mcp"
+bearer_token_env_var = "STUDIO_MCP_TOKEN"
+tool_timeout_sec = 1800
+
+[mcp_servers.presenton]
+url = "http://localhost:5000/mcp"
+bearer_token_env_var = "PRESENTON_API_KEY"
+enabled = false
+tool_timeout_sec = 1800
