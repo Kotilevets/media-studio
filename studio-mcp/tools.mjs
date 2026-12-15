@@ -9,6 +9,7 @@ import { WORKSPACE, safePath, projectDir, slug, run, gpuRun, probe, readJson, wr
 
 import { fileHash, atomicJson, optionalJson } from '../studio/helpers/artifact-cache.mjs';
 import { generateAudio } from '../studio/helpers/audio-pipeline.mjs';
+import { localFetch } from '../studio/helpers/local-http.mjs';
 import { selectCaptureScenes } from '../studio/helpers/capture-plan.mjs';
 
 const HELPERS = process.env.STUDIO_HELPERS_DIR || path.resolve(import.meta.dirname, '../studio/helpers');
@@ -25,7 +26,7 @@ export async function unloadTts() {
 async function saveSpeech(scene, voice, language, target) {
   target = await safePath(target);
   const body = { input: scene.tts_text, voice, language, response_format: 'wav' };
-  const response = await fetch(`${TTS}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' },
+  const response = await localFetch(`${TTS}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body), signal: AbortSignal.timeout(900_000) });
   if (!response.ok) throw new Error(`Speech provider returned HTTP ${response.status}: ${(await response.text()).slice(0, 500)}`);
   const bytes = Buffer.from(await response.arrayBuffer());

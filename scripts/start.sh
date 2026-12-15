@@ -8,9 +8,15 @@
 # bootstrap.sh after changing the code.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-case "$(pwd -P)" in /mnt/*) echo 'FAIL: run the project from ~/media-studio inside Linux.' >&2; exit 1 ;; esac
-compose=(docker compose)
-if [ "$#" -gt 0 ]; then echo 'Usage: bash scripts/start.sh' >&2; exit 2; fi
-docker info >/dev/null || { echo 'FAIL: Docker is not reachable. Start Docker Desktop and enable WSL integration for this distribution.' >&2; exit 1; }
-"${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 300
-bash scripts/verify-runtime.sh
+source scripts/runtime.sh
+if [ "$#" = 1 ] && [ "$1" = --check ]; then studio_configure; exit 0; fi
+if [ "$#" -gt 0 ]; then echo 'Usage: bash scripts/start.sh [--check]' >&2; exit 2; fi
+studio_check_path "$(pwd -P)"
+studio_configure
+for image in $("${compose[@]}" config --images); do
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "Missing $image for $backend. Run bash bootstrap.sh to build this configuration." >&2
+    exit 1
+  fi
+done
+studio_start

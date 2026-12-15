@@ -1,0 +1,21 @@
+# Use together with docker-compose.yml. NVENC is tested by the renderer.
+services:
+  tts:
+    image: media-studio-tts
+    build:
+      dockerfile: tts/Dockerfile.tts
+    environment:
+      TTS_DEVICE: ${STUDIO_GPU_TTS_DEVICE:-auto}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+  studio:
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]

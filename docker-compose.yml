@@ -1,4 +1,7 @@
 name: media-studio
+# The base file is usable without GPU drivers. The launchers may also select
+# docker-compose.gpu.yml after probing the Docker engine.
+x-studio-accelerator: ${STUDIO_ACCELERATOR:-auto}
 # The services do not restart on their own (restart: "no") on purpose. Docker
 # Desktop does not keep bind mounts of WSL folders across an engine restart: a
 # container that it starts by itself after a reboot can see EMPTY folders in
@@ -8,34 +11,30 @@ name: media-studio
 services:
   tts:
     container_name: ms-tts
+    image: media-studio-tts-cpu
+    pull_policy: never
     build:
       context: .
-      dockerfile: tts/Dockerfile.tts
+      dockerfile: tts/Dockerfile.cpu
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
-    mem_limit: 4800m
-    memswap_limit: 7g
-    cpus: 4
+    mem_limit: ${TTS_MEMORY:-0}
+    cpus: ${TTS_CPUS:-0}
     init: true
     restart: "no"
     ports: ["127.0.0.1:8004:8004"]
     environment:
-      QWEN_TTS_MODEL: ${QWEN_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-Base}
+      TTS_DEVICE: cpu
+      QWEN_TTS_MODEL: ${QWEN_TTS_MODEL:-auto}
       MODEL_IDLE_UNLOAD_SEC: ${MODEL_IDLE_UNLOAD_SEC:-180}
       GPU_LOCK_FILE: /gpu-lock/heavy.lock
-      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      OMP_NUM_THREADS: "4"
+      OMP_NUM_THREADS: "${TTS_THREADS:-4}"
       HF_HUB_DISABLE_TELEMETRY: "1"
       DO_NOT_TRACK: "1"
     volumes:
       - ./workspace/brand/voice:/voices:ro
       - tts-hf-cache:/root/.cache/huggingface
       - gpu-lock:/gpu-lock
-    deploy:
-      resources:
-        reservations:
-          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8004/health"]
       interval: 30s
@@ -48,9 +47,8 @@ services:
     build:
       context: .
       dockerfile: studio/Dockerfile.studio
-    mem_limit: 4g
-    memswap_limit: 6g
-    cpus: 6
+    mem_limit: ${STUDIO_MEMORY:-0}
+    cpus: ${STUDIO_CPUS:-0}
     shm_size: 1gb
     init: true
     restart: "no"
@@ -69,7 +67,6 @@ services:
       DEMO_APP_URL: ${DEMO_APP_URL:-http://127.0.0.1:8090/demo}
       STUDIO_MCP_TOKEN: ${STUDIO_MCP_TOKEN:-}
       GPU_LOCK_FILE: /gpu-lock/heavy.lock
-      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
       V2_NO_CLOUD: "1"
       NODE_OPTIONS: --max-old-space-size=2048
       DO_NOT_TRACK: "1"
@@ -79,10 +76,6 @@ services:
       - ./studio/helpers:/opt/studio-helpers:ro
       - ${TARGET_PROJECT_DIR:-./empty-project}:/project:ro
       - gpu-lock:/gpu-lock
-    deploy:
-      resources:
-        reservations:
-          devices: [{driver: nvidia, count: 1, capabilities: [gpu, video]}]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s

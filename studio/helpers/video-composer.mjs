@@ -91,11 +91,11 @@ async function syntheticSource(plan, directory, duration) {
   return result;
 }
 
-export async function chooseEncoder() {
+export async function chooseEncoder(execute = run) {
   // NVENC rejects frames below its minimum size (128x128 always failed and
   // silently forced the CPU encoder), so the probe uses a supported frame size.
   try {
-    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=black:s=1280x720:r=30',
+    await execute('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=black:s=1280x720:r=30',
       '-frames:v', '2', '-c:v', 'h264_nvenc', '-f', 'null', '-'], { timeout: 20_000 });
     return 'h264_nvenc';
   } catch { return 'libx264'; }

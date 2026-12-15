@@ -1,5 +1,28 @@
 # Media Studio 2.0 validation on 2026-12-15
 
+## Portable startup
+
+The new source passed 38 Node tests and 35 Python tests, including nine
+hardware and Compose checks. Both PowerShell 5.1 and 7.7 selected the expected
+configuration for CPU, NVIDIA and automatic mode with Docker Desktop.
+The Bash checks ran in WSL2. A separate physical Linux PC and a full native
+Windows installation remain untested.
+
+An isolated Compose project ran the new CPU image and the existing Studio
+image with the updated source mounted. Neither container received a GPU.
+With a two-CPU quota per container, both health checks passed. MCP connected,
+FFmpeg selected libx264, and all three integration tests passed. They covered
+incremental video edits, audio effects, Remotion and the Three.js orbit.
+
+A separate CPU speech test used four CPUs, a 6 GiB container memory limit,
+and a synthetic reference from FFmpeg. The local Qwen3-TTS 0.6B model returned
+a 1.36-second, 24 kHz WAV through `tts_generate`. The two Russian words were
+intelligible on review. This short test does not measure long-form performance
+or the fidelity of a personal voice. A disposable NVIDIA container selected
+CUDA, BF16 and the 1.7B model on the available 8 GiB GPU.
+
+## Original notebook installation
+
 The installed server in Ubuntu-24.04 reports 2.0.0. The independent voice
 service remains at 1.1.0. Both containers passed their health and mount checks.
 The MCP client verified the six tools, including the expanded `render_video`

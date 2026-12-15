@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-case "$root" in /mnt/*) echo 'FAIL: run the project from ~/media-studio inside Linux.' >&2; exit 1 ;; esac
+source "$root/scripts/runtime.sh"
+studio_check_path "$root"
 if [ "$#" -lt 1 ]; then echo 'Usage: bash scripts/prepare-voice.sh INPUT [START=00:00:00] [SECONDS=15] [NAME=speaker]' >&2; exit 2; fi
 source_file=$1; start=${2:-00:00:00}; duration=${3:-15}; name=${4:-speaker}
 [[ "$name" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo 'Invalid voice name' >&2; exit 2; }
@@ -10,7 +11,7 @@ case "$source_file" in [A-Za-z]:*) source_file=$(wslpath -u "$source_file") ;; e
 source_file=$(realpath -- "$source_file")
 test -f "$source_file"
 voice_dir=$(realpath -m "$root/workspace/brand/voice")
-case "$voice_dir" in /mnt/*) echo 'FAIL: voice output resolves to a Windows mount.' >&2; exit 1 ;; esac
+studio_check_path "$voice_dir"
 mkdir -p "$voice_dir"
 tmp=$(mktemp --tmpdir="$voice_dir" 'voice.XXXXXXXX.wav')
 trap 'rm -f -- "$tmp"' EXIT
@@ -20,7 +21,9 @@ else
   # No host FFmpeg: reuse the already built TTS image when it exists, so that
   # nothing extra is downloaded; otherwise fall back to a one-off public image.
   ffmpeg_image=linuxserver/ffmpeg:latest
-  if docker image inspect media-studio-tts >/dev/null 2>&1; then ffmpeg_image=media-studio-tts; fi
+  for image in media-studio-tts-cpu media-studio-tts; do
+    if docker image inspect "$image" >/dev/null 2>&1; then ffmpeg_image=$image; break; fi
+  done
   docker run --rm --user "$(id -u):$(id -g)" --entrypoint ffmpeg \
     -v "$(dirname "$source_file"):/input:ro" -v "$voice_dir:/output" "$ffmpeg_image" \
     -hide_banner -nostdin -y -ss "$start" -i "/input/$(basename "$source_file")" -t "$duration" \

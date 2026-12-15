@@ -5,7 +5,7 @@
 полноэкранный монтаж и точечные звуковые эффекты. [Руководство по новым сценам](docs/MOTION.md)
 и [пример на 16 секунд](examples/motion-demo.json) показывают все четыре фрагмента.
 
-Локальная Docker-студия для WSL2 Ubuntu: Qwen3-TTS с вашим голосом, съёмка UI
+Локальная Docker-студия для Linux и Windows. Qwen3-TTS с вашим голосом, съёмка UI
 через headless Chromium, монтаж 1080p, Slidev и локальное версионирование v2.
 Сценарий и визуальную проверку выполняет ваш агент с внешней LLM и
 поддержкой MCP/vision; локальная LLM не запускается.
@@ -14,109 +14,129 @@ Presenton (колоды PPTX) и озвучка через ElevenLabs убран
 ключи внешних сервисов, которых в студии нет. Прежние файлы и порядок возврата:
 `parked/presenton-elevenlabs-2026-12-02/RESTORE.md`.
 
-## Установка
+## Запуск на другом компьютере
 
-Для установки из GitHub откройте Ubuntu в WSL2. Используйте пустую папку
-`~/media-studio` на Linux-диске. Для доступа к приватному репозиторию
-понадобится авторизация в GitHub.
+Подойдут Linux на x86-64, Windows с Docker Desktop в режиме Linux-контейнеров
+или WSL2 с интеграцией Docker. Для ПК с Intel, AMD и встроенной графикой есть
+режим CPU. Поддерживаемая видеокарта NVIDIA даёт ускорение. Студия работает
+без записи голоса до первого запроса озвучки.
+
+Для установки нужны Git, Python 3, Docker и плагин Compose v2 с поддержкой
+`up --wait`. Для Linux и WSL2 также нужны Bash и curl. Авторизуйтесь в GitHub
+для доступа к приватному репозиторию. Оставьте около 30 ГиБ на диске Docker
+для сборки и весов. Для начала стоит выделить Docker 8 ГиБ ОЗУ или больше.
+Это ориентиры. Расход памяти зависит от модели и сцен. На CPU озвучка
+и рендер могут занять больше времени.
+
+### Linux или WSL2
+
+В WSL2 клонируйте в домашнюю папку Linux. Для работы из папки на диске
+Windows используйте вариант с PowerShell ниже.
 
 ```bash
 git clone https://github.com/Kotilevets/media-studio.git ~/media-studio
 cd ~/media-studio
-```
-
-Для установки из отдельного архива действуют те же требования к пути.
-Установочный архив можно хранить на Windows; рабочий проект и все результаты
-должны находиться внутри WSL2. Windows-скрипт `install-media-studio.ps1` рядом
-с архивом установит/обновит код в правильном месте. Он сохраняет workspace,
-.env и настройки клиентов; заменённый код складывает в `.install-backups`.
-Новые варианты изменённых конфигов сохраняются отдельно в `.install-incoming`.
-Перед обновлением уже работающей студии завершите задачи и остановите её
-контейнеры. После обновления снова выполните bootstrap для пересборки образов.
-
-## Запуск после перезагрузки
-
-Студия не стартует сама. После перезагрузки Windows, `wsl --shutdown` или
-перезапуска Docker Desktop откройте Ubuntu и выполните:
-
-```bash
-cd ~/media-studio && bash scripts/start.sh
-```
-
-Скрипт создаёт контейнеры заново и запускает `scripts/verify-runtime.sh`.
-Причина: Docker Desktop не сохраняет привязки папок из WSL при перезапуске
-движка. Контейнер, который движок поднимает сам, может увидеть пустые папки
-вместо проекта — 2026-12-02 так пропала папка голоса у TTS, и синтез отвечал
-«Missing voice reference». Поэтому у сервисов `restart: "no"`, а проверка
-работы отдельно убеждается, что оба контейнера видят папки проекта.
-Образы при этом не пересобираются; после изменения кода нужен `bootstrap.sh`.
-
-### Автозапуск (необязательно)
-
-```bash
-bash scripts/install-autostart.sh            # поставить и включить
-bash scripts/install-autostart.sh --remove   # убрать; контейнеры не трогает
-```
-
-Установщик создаёт в Ubuntu systemd-юнит `media-studio.service`. При загрузке
-дистрибутива юнит ждёт, пока станет доступен Docker Desktop, и выполняет то же,
-что `scripts/start.sh`, до трёх попыток. Состояние и журнал:
-`systemctl status media-studio` и `journalctl -u media-studio -b`.
-Юнит срабатывает один раз за загрузку дистрибутива. Если перезапущен только
-Docker Desktop, поднимите студию вручную: `bash scripts/start.sh` или
-`systemctl restart media-studio`. Нужен systemd в WSL (`systemd=true` в
-`/etc/wsl.conf`); при переносе проекта в другую папку установите юнит заново.
-
-В обычном PowerShell проверьте `wsl -l -v`: Ubuntu должна иметь VERSION 2.
-Если дистрибутив отсутствует, установите `wsl --install -d Ubuntu` и завершите
-первый запуск. В Docker Desktop включите WSL2 engine, Linux containers и
-WSL Integration для Ubuntu. Windows `nvidia-smi` должен видеть RTX 4060.
-Linux-драйвер NVIDIA внутрь WSL не устанавливайте.
-
-Шаблон `.wslconfig.example` задаёт 9 GB RAM, 12 процессоров, 8 GB swap,
-gradual reclaim и sparse VHD. Если переносите его в `%USERPROFILE%\.wslconfig`,
-сначала сохраните старый файл, затем примените изменения через
-`wsl --shutdown` в PowerShell и заново запустите Ubuntu/Docker Desktop.
-Bootstrap сам Windows-конфигурацию не изменяет и WSL не останавливает.
-После перезапуска проверьте в Ubuntu `free -h`: строка Swap должна показывать
-8 GiB. Если там 0, файл подкачки не создался: строка `swapFile` с путём в
-корне диска C: требует прав администратора — удалите её, как в шаблоне.
-
-На сетях, где часть адресов PyPI обрывает TLS, сборка сама выбирает рабочий
-адрес; другой индекс задаётся строкой `PIP_INDEX_URL` в `.env`. Подробности и
-история сбоя: `docs/BUILD-NETWORK.md`.
-
-В Ubuntu, после распаковки:
-
-```bash
-cd ~/media-studio
-cp -n .env.example .env
-nano .env
+bash bootstrap.sh --check
 bash bootstrap.sh
 ```
 
-Bootstrap проверит Linux-диск, не менее 30 GiB свободного места, Docker и
-GPU; создаст симлинки и случайный локальный MCP-токен и последовательно
-соберёт образы. Сторонние навыки агента лежат в `.agents/` проверенными
-копиями (см. «Навыки агента» ниже); пока они на месте, bootstrap ничего не
-скачивает.
+Первая команда bootstrap определяет оборудование и проверяет Compose.
+Вторая создаёт локальный `.env` с токеном MCP, собирает образы, запускает
+контейнеры и проверяет службы. После перезагрузки выполните в папке проекта
+`bash scripts/start.sh`. Для дополнительной проверки монтажа на CPU есть
+`bash scripts/verify-runtime.sh --media`.
 
-Работают два контейнера, studio и tts. Их лимиты памяти (4096 и 4800 MiB)
-являются верхними границами, а не резервированием; TTS выгружается до
-Chromium/рендера, между ними действует общий `flock`.
+### Windows PowerShell
+
+Запустите Docker Desktop и проверьте, что Python доступен через `py -3` или
+`python`. Для одной установки выберите один способ запуска. PowerShell и
+WSL2 используют одни имена контейнеров и порты.
+
+```powershell
+git clone https://github.com/Kotilevets/media-studio.git
+Set-Location media-studio
+.\bootstrap-windows.ps1 -Check
+.\bootstrap-windows.ps1
+```
+
+Для повторного запуска используйте `.\bootstrap-windows.ps1 -SkipBuild`.
+Для озвучки можно указать запись при установке или позже.
+
+```powershell
+.\bootstrap-windows.ps1 -SkipBuild -VoiceSourceFile 'C:\Videos\voice.wav' -VoiceStart 5 -VoiceDuration 15
+```
+
+Запуск без параметров голоса не ищет и не копирует записи с компьютера.
+Локальный отчёт хранится в `.local-run/latest-report.json`.
+
+### Выбор оборудования
+
+| `STUDIO_ACCELERATOR` | Режим |
+| --- | --- |
+| `auto` | Проверяет доступ Docker к NVIDIA. Если проверка не проходит, выбирает CPU. Если PyTorch не поддерживает конкретный GPU, речь синтезируется на CPU. |
+| `cpu` | Собирает `tts/Dockerfile.cpu` с CPU-версией PyTorch. Обе службы работают без доступа к GPU. Видео кодируется через libx264. |
+| `nvidia` | Требует доступную NVIDIA и совместимую CUDA. Если NVENC недоступен, FFmpeg использует libx264. |
+
+Для постоянного выбора задайте `STUDIO_ACCELERATOR=cpu` или
+`STUDIO_ACCELERATOR=nvidia` в `.env`. До первой установки можно скопировать
+`.env.example` в `.env`. Существующие настройки сохраняются. Для однократного
+выбора используйте `STUDIO_ACCELERATOR=cpu bash bootstrap.sh` или
+`.\bootstrap-windows.ps1 -Accelerator cpu`. После смены режима или обновления
+кода снова запустите полную сборку. Для обычных перезапусков используйте
+скрипты выше. Обычный `docker compose up` читает только базовую конфигурацию
+CPU. Для NVIDIA скрипты подключают `docker-compose.gpu.yml`.
+
+В режиме `auto` карты с объёмом видеопамяти меньше 3,5 ГиБ оставляют
+синтез речи процессору. При `QWEN_TTS_MODEL=auto` студия выбирает Qwen3-TTS
+0.6B для CPU и карт с видеопамятью меньше 7,5 ГиБ, 1.7B для остальных
+совместимых карт. Доступная память зависит от нагрузки на компьютер.
+Если в старом `.env` задан полный идентификатор модели, он сохраняет приоритет.
+Веса выбранной модели загружаются при первом синтезе. Для настройки ресурсов
+есть `STUDIO_CPUS`, `TTS_CPUS`, `STUDIO_MEMORY`, `TTS_MEMORY` и `TTS_THREADS`.
+Значение `0` в лимитах CPU и памяти оставляет доступные ресурсы Docker.
+Например, для двух потоков синтеза укажите `TTS_THREADS=2`.
+
+Проверьте [статус студии](http://127.0.0.1:8090/health) и
+[статус синтеза](http://127.0.0.1:8004/health). В ответе TTS поле `device`
+показывает фактическое устройство. Работающий сервер ещё не подтверждает
+загрузку весов или качество речи. Для агента настройте [MCP](#агент-и-mcp).
+Записи голоса, рабочие проекты и токены не входят в репозиторий. При переносе
+задайте местный путь `TARGET_PROJECT_DIR` и подготовьте голос отдельно.
+
+Для NVIDIA в Linux нужен настроенный доступ Docker к видеокарте. В WSL2
+используйте драйвер NVIDIA для Windows и включите интеграцию дистрибутива
+в Docker Desktop. Скрипты не меняют `.wslconfig`. При первой проверке
+NVIDIA может потребоваться образ `ubuntu:22.04`. Установка пакетов Python
+настраивается через `PIP_INDEX_URL`. Для CPU отдельно нужен доступ к
+`download.pytorch.org`. См. [диагностику сети](docs/BUILD-NETWORK.md).
+
+### Автозапуск в Linux или WSL2 с systemd
+
+```bash
+sudo bash scripts/install-autostart.sh
+# Для отключения
+sudo bash scripts/install-autostart.sh --remove
+```
+
+Юнит `media-studio.service` ждёт готовности Docker и запускает
+`scripts/start.sh` при загрузке системы. Состояние и журнал доступны через
+`systemctl status media-studio` и `journalctl -u media-studio -b`.
+После отдельного перезапуска Docker запустите студию вручную. Скрипты
+пересоздают контейнеры, чтобы восстановить подключение папок проекта.
 
 ## Голос и первый запуск
 
-Выберите запись одного голоса без музыки и посторонних реплик. В примере
+Для озвучки в Linux или WSL2 выберите запись одного голоса без музыки
+и посторонних реплик. В примере
 из WAV-файла берутся 14,7 секунды с отметки 04:38,6. Укажите свой путь,
 начало фрагмента в секундах и его длительность.
 
 ```bash
-bash scripts/prepare-voice.sh 'C:\Videos\voice.wav' 278.6 14.7 speaker
+bash scripts/prepare-voice.sh "$HOME/Videos/voice.wav" 278.6 14.7 speaker
 ```
 
-Скрипт конвертирует Windows-путь через wslpath, использует локальный FFmpeg,
-при его отсутствии — FFmpeg из уже собранного образа media-studio-tts, и только
+В WSL2 скрипт также принимает Windows-путь в одинарных кавычках.
+Он использует локальный FFmpeg, при его отсутствии — FFmpeg из образа TTS, и только
 без него одноразовый linuxserver/ffmpeg; сохраняет mono 24 kHz PCM16 с
 `highpass=f=80,loudnorm`, проверяет формат/длительность и сохраняет резервную
 копию предыдущего WAV. Исходник не меняется. Прослушайте фрагмент: нужен один
@@ -131,20 +151,28 @@ docker compose exec -T studio node /opt/studio-scripts/smoke-demo.mjs
 
 Второй запуск скачает веса по первому TTS-запросу и сделает двухсценное демо
 на встроенной тестовой странице. Результат: `workspace/videos/first-demo/`.
-Веса (4,5 GB) скачиваются один раз; дальше модель загружается из локального
+Веса выбранной модели скачиваются один раз. Дальше модель загружается из локального
 снимка и не обращается к сети — синтез проверен с `--network none`.
-Для OOM переключите QWEN_TTS_MODEL на `Qwen/Qwen3-TTS-12Hz-0.6B-Base` и
-пересоздайте tts через `docker compose up -d tts`. Успешный рендер не заменяет
+При нехватке памяти задайте `QWEN_TTS_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-Base`
+в `.env` и выполните `bash scripts/start.sh` или
+`.\bootstrap-windows.ps1 -SkipBuild`. Успешный рендер не заменяет
 прослушивание и проверку шести кадров vision-агентом.
 
 ## Агент и MCP
 
-Перед запуском агента в терминале Ubuntu экспортируйте локальные ключи:
+Перед запуском агента в терминале Linux или WSL2 экспортируйте локальные ключи.
 
 ```bash
 set -a
 source .env
 set +a
+```
+
+Для PowerShell можно передать токен из созданного файла в текущий процесс
+без вывода значения на экран.
+
+```powershell
+$env:STUDIO_MCP_TOKEN = ((Get-Content .env | Where-Object { $_ -match '^STUDIO_MCP_TOKEN=' }) -split '=', 2)[1]
 ```
 
 Значения .env с пробелами заключайте в кавычки: этот файл также читает Bash.
@@ -350,6 +378,7 @@ bash scripts/verify-runtime.sh --media
 
 ```bash
 docker compose --env-file .env.example config --quiet
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --env-file .env.example config --quiet
 find studio studio-mcp scripts tests -name '*.mjs' -exec node --check {} \;
 python3 -m py_compile tts/server.py
 find . -name '*.sh' -exec bash -n {} \;

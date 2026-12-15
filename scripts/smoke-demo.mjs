@@ -1,8 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { localFetch } from '../studio/helpers/local-http.mjs';
 
 const client = new Client({ name: 'media-studio-smoke', version: '2.0.0' });
 const transport = new StreamableHTTPClientTransport(new URL('http://127.0.0.1:8090/mcp'), {
+  fetch: localFetch,
   requestInit: { headers: process.env.STUDIO_MCP_TOKEN ? { Authorization: `Bearer ${process.env.STUDIO_MCP_TOKEN}` } : {} },
 });
 await client.connect(transport);

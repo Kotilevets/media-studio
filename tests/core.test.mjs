@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import { once } from 'node:events';
+import { localFetch } from '../studio/helpers/local-http.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'media-studio-test-'));
 process.env.WORKSPACE = root;
 const { safePath, slug, buildTimings, TaskQueue, run } = await import('../studio/helpers/common.mjs');
-const { gradientColors, zoomFilter } = await import('../studio/helpers/video-composer.mjs');
+const { chooseEncoder, gradientColors, zoomFilter } = await import('../studio/helpers/video-composer.mjs');
 const { checkedUrl } = await import('../studio/helpers/capture-runner.mjs');
 test.after(() => fs.rm(root, { recursive: true, force: true }));
 
@@ -58,6 +61,37 @@ test('subprocess arguments are passed literally rather than interpreted as shell
   const text = '$(echo secret); & arbitrary | command';
   const result = await run(process.execPath, ['-e', 'process.stdout.write(process.argv[1])', text], { cwd: root });
   assert.equal(result.stdout, text);
+});
+
+test('NVENC must encode real frames or the software encoder is selected', async () => {
+  let probe;
+  assert.equal(await chooseEncoder(async (cmd, args) => { probe = [cmd, ...args]; }), 'h264_nvenc');
+  assert.equal(probe[0], 'ffmpeg');
+  assert.ok(probe.includes('-frames:v') && probe.includes('h264_nvenc'));
+  assert.equal(await chooseEncoder(async () => { throw new Error('No NVENC device'); }), 'libx264');
+});
+
+test('long local jobs preserve request headers, binary responses and caller cancellation', async t => {
+  const server = http.createServer((request, response) => {
+    if (request.url === '/wait') return;
+    if (request.url === '/redirect') { response.writeHead(307, { location: '/speech' }).end(); return; }
+    if (request.headers.authorization !== 'Bearer test') { response.writeHead(401).end(); return; }
+    response.writeHead(200, { 'content-type': 'audio/wav' });
+    response.write(Buffer.from([0, 255]));
+    request.pipe(response);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const init = { method: 'POST', headers: new Headers({ authorization: 'Bearer test' }), body: 'ok' };
+  const audio = await localFetch(url + '/speech', init);
+  assert.equal(audio.headers.get('content-type'), 'audio/wav');
+  assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), Uint8Array.of(0, 255, 111, 107));
+  const redirect = await localFetch(url + '/redirect', init);
+  assert.equal(redirect.status, 307);
+  await redirect.body.cancel();
+  await assert.rejects(localFetch(url + '/wait', { ...init, signal: AbortSignal.timeout(50) }), { name: 'AbortError' });
 });
 
 test('browser URLs reject executable schemes and embedded credentials', () => {

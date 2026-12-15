@@ -1,7 +1,9 @@
 [wsl2]
-memory=9GB
-processors=12
-swap=8GB
+# Optional examples. Leave these commented to use WSL defaults.
+# Choose values appropriate to the host before enabling any limit.
+# memory=9GB
+# processors=12
+# swap=8GB
 # No swapFile line on purpose: the default location under %USERPROFILE% is
 # writable. A path in the root of C: (C:\\wsl-swap.vhdx) needs administrator
 # rights; WSL then starts without any swap and reports no error in Linux.

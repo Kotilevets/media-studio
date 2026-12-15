@@ -1,4 +1,4 @@
-# Torch stays on the version supplied by the CUDA 12.4 base image.
+# Both builds preinstall these Torch versions with their CPU or CUDA wheels.
 torch==2.5.1
 torchaudio==2.5.1
 qwen-tts==0.1.1

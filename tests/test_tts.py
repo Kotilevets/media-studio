@@ -10,7 +10,7 @@ import threading
 import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 import numpy as np
@@ -122,6 +122,83 @@ class TtsTests(unittest.IsolatedAsyncioTestCase):
         os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
         await server.speech(request)
         self.assertEqual(len(self.model.prompt_calls), 2)
+
+
+class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.gpu = types.SimpleNamespace(major=8, minor=9, total_memory=8 * 1024**3)
+        self.cuda = types.SimpleNamespace(
+            is_available=Mock(return_value=True), get_device_properties=Mock(return_value=self.gpu),
+            get_arch_list=lambda: ['sm_75', 'sm_80', 'sm_86', 'sm_90'],
+        )
+        self.torch = types.SimpleNamespace(cuda=self.cuda, float32=object(), float16=object(), bfloat16=object())
+        self.constructor = Mock(return_value=FakeModel())
+        qwen = types.SimpleNamespace(Qwen3TTSModel=types.SimpleNamespace(from_pretrained=self.constructor))
+        self.enterContext(patch.dict(sys.modules, {'torch': self.torch, 'qwen_tts': qwen}))
+        self.enterContext(patch.dict(os.environ, {'TTS_DEVICE': 'auto', 'QWEN_TTS_MODEL': 'auto'}))
+        self.enterContext(patch.object(server, 'resolve_model_source', side_effect=lambda name: name))
+        self.manager = server.ModelManager(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        self.enterContext(patch.object(server, 'manager', self.manager))
+        self.lease = self.enterContext(patch.object(self.manager, 'acquire_lease'))
+
+    async def test_no_gpu_health_and_cpu_load_agree(self):
+        self.cuda.is_available.return_value = False
+        health = await server.health()
+        self.assertFalse(health['cuda_available'])
+        self.assertFalse(health['model_loaded'])
+        self.assertEqual(health['device'], 'cpu')
+        self.assertEqual(health['generation']['device'], 'cpu')
+        self.assertEqual(health['generation']['dtype'], 'float32')
+        self.assertEqual(health['model'], 'Qwen/Qwen3-TTS-12Hz-0.6B-Base')
+        self.constructor.assert_not_called()
+        self.lease.assert_not_called()
+        self.manager.load()
+        self.lease.assert_called_once()
+        self.constructor.assert_called_once_with(health['model'], device_map='cpu', dtype=self.torch.float32,
+                                                 attn_implementation='sdpa', low_cpu_mem_usage=True)
+
+    async def test_forced_cpu_and_explicit_model_override_gpu_defaults(self):
+        os.environ.update(TTS_DEVICE='cpu', QWEN_TTS_MODEL='/models/custom')
+        health = await server.health()
+        self.assertTrue(health['cuda_available'])
+        self.assertEqual(health['device'], 'cpu')
+        self.assertEqual(health['model'], '/models/custom')
+        self.cuda.get_device_properties.assert_not_called()
+
+    async def test_large_gpu_and_smaller_pre_ampere_gpu(self):
+        os.environ['QWEN_TTS_MODEL'] = ''
+        self.manager.load()
+        self.constructor.assert_called_once_with('Qwen/Qwen3-TTS-12Hz-1.7B-Base', device_map='cuda:0',
+                                                 dtype=self.torch.bfloat16, attn_implementation='sdpa',
+                                                 low_cpu_mem_usage=True)
+        self.gpu.major, self.gpu.minor, self.gpu.total_memory = 7, 5, 6 * 1024**3
+        self.assertEqual(server.resolve_runtime(), server.SpeechRuntime(
+            'cuda', 'float16', 'Qwen/Qwen3-TTS-12Hz-0.6B-Base', True))
+
+    async def test_unknown_cuda_architecture_uses_cpu_unless_cuda_is_required(self):
+        self.gpu.major, self.gpu.minor = 12, 0
+        self.assertEqual(server.resolve_runtime().device, 'cpu')
+        os.environ['TTS_DEVICE'] = 'cuda'
+        with self.assertRaisesRegex(server.ConfigurationError, 'sm_120'):
+            self.manager.load()
+        self.lease.assert_not_called()
+
+    async def test_low_vram_card_uses_cpu_unless_cuda_is_required(self):
+        self.gpu.total_memory = 2 * 1024**3
+        self.assertEqual(server.resolve_runtime().device, 'cpu')
+        os.environ['TTS_DEVICE'] = 'cuda'
+        self.assertEqual(server.resolve_runtime().device, 'cuda')
+
+    async def test_invalid_or_unavailable_forced_device_is_unhealthy(self):
+        self.cuda.is_available.return_value = False
+        for requested in ('cuda', 'invalid'):
+            with self.subTest(device=requested):
+                os.environ['TTS_DEVICE'] = requested
+                with self.assertRaises(server.HTTPException) as raised:
+                    await server.health()
+                self.assertEqual(raised.exception.status_code, 503)
+                self.assertIn('TTS_DEVICE', raised.exception.detail)
+        self.constructor.assert_not_called()
 
 
 class ModelSourceTests(unittest.TestCase):

@@ -5,7 +5,15 @@ docker compose config --quiet
 curl --fail --silent http://localhost:8090/health; echo
 health=$(curl --fail --silent http://localhost:8004/health)
 printf '%s\n' "$health"
-printf '%s' "$health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["cuda_available"] is True, "CUDA not available in TTS"'
+expected=$(docker compose exec -T tts printenv TTS_DEVICE)
+printf '%s' "$health" | python3 -c '
+import json, sys
+device = json.load(sys.stdin).get("device")
+expected = sys.argv[1].strip()
+if device not in ("cpu", "cuda") or expected not in ("auto", device):
+    sys.exit(f"FAIL: expected TTS device {expected}, got {device}. Rebuild with bash bootstrap.sh.")
+print(f"OK: speech device {device}")
+' "$expected"
 # Docker Desktop can leave a container with an empty folder in place of the
 # project after an engine restart (reboot, wsl --shutdown, Desktop restart).
 # A marker file shows whether both services really see the host folders.
@@ -19,7 +27,7 @@ if ! docker compose exec -T studio test -e "/workspace/$marker" || ! docker comp
 fi
 rm -f -- "workspace/$marker" "workspace/brand/voice/$marker"
 echo 'OK: studio and tts see the project folders'
-docker compose exec -T studio sh -c 'ffmpeg -hide_banner -encoders 2>/dev/null | grep h264_nvenc; /opt/node_modules/.bin/playwright --version; slidev --version; v2 --version'
+docker compose exec -T studio sh -ec 'ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libx264; /opt/node_modules/.bin/playwright --version; slidev --version; v2 --version'
 # HyperFrames must use the headless shell that Playwright installed. Without it
 # the first brag_hyperframes render downloads about 280 MB into the container.
 docker compose exec -T studio sh -c 'test -x "$HYPERFRAMES_BROWSER_PATH" && echo "OK: HyperFrames $(timeout 20 hyperframes --version 2>/dev/null | head -n 1) renders with $("$HYPERFRAMES_BROWSER_PATH" --version)"' \

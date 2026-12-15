@@ -14,6 +14,8 @@ import subprocess
 import time
 import wave
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import cached_property
 from typing import Literal
 
 import numpy as np
@@ -23,6 +25,55 @@ from pydantic import BaseModel, Field
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 log = logging.getLogger("media-studio.tts")
+
+
+class ConfigurationError(RuntimeError):
+    """A requested speech device cannot be used with this image or host."""
+
+
+@dataclass(frozen=True)
+class SpeechRuntime:
+    device: str
+    dtype: str
+    model: str
+    cuda_available: bool
+
+
+def resolve_runtime() -> SpeechRuntime:
+    """Choose one backend for the service without loading or downloading a model."""
+    import torch
+    requested = os.getenv("TTS_DEVICE", "auto").strip().lower() or "auto"
+    if requested not in ("auto", "cpu", "cuda"):
+        raise ConfigurationError("TTS_DEVICE must be auto, cpu or cuda")
+    available = torch.cuda.is_available()
+    device, dtype, size = "cpu", "float32", "0.6B"
+    if requested != "cpu":
+        try:
+            if not available:
+                raise ConfigurationError("CUDA is unavailable in this container")
+            gpu = torch.cuda.get_device_properties(0)
+            # The small model still needs space for working tensors. An
+            # explicit CUDA request lets the operator try a tighter budget.
+            if requested == "auto" and gpu.total_memory < 3584 * 1024**2:
+                raise ConfigurationError("Less than 3.5 GiB VRAM for local speech")
+            # A working NVIDIA driver can still expose a newer GPU than the
+            # pinned PyTorch kernels support. CUDA binaries work within the
+            # same compute major version on equal or higher minor revisions.
+            archs = torch.cuda.get_arch_list()
+            if not any(f"sm_{gpu.major}{minor}" in archs for minor in range(gpu.minor + 1)):
+                raise ConfigurationError(f"PyTorch has no kernels for CUDA device sm_{gpu.major}{gpu.minor}")
+            device = "cuda"
+            dtype = "bfloat16" if gpu.major >= 8 else "float16"
+            if gpu.total_memory >= 7680 * 1024**2:
+                size = "1.7B"
+        except (RuntimeError, AssertionError) as error:
+            if requested == "cuda":
+                raise ConfigurationError(f"TTS_DEVICE=cuda failed: {error}. Use the CPU profile or check GPU support.") from error
+            log.info("Using CPU speech synthesis: %s", error)
+    model = os.getenv("QWEN_TTS_MODEL", "").strip()
+    if not model or model.lower() == "auto":
+        model = f"Qwen/Qwen3-TTS-12Hz-{size}-Base"
+    return SpeechRuntime(device, dtype, model, available)
 
 
 async def blocking(function, *args):
@@ -81,6 +132,10 @@ class ModelManager:
         self.idle_seconds = int(os.getenv("MODEL_IDLE_UNLOAD_SEC", "180"))
         self.lease = None
 
+    @cached_property
+    def runtime(self):
+        return resolve_runtime()
+
     def voice_files(self, name: str):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
             raise ValueError("Invalid voice name")
@@ -95,7 +150,7 @@ class ModelManager:
         return audio, text, fingerprint
 
     def acquire_lease(self):
-        # The lease remains held while weights/prompts occupy VRAM, even between requests.
+        # Keep the lease on both CPU and CUDA while weights/prompts are resident.
         import fcntl
         lease_path = Path(os.getenv("GPU_LOCK_FILE", "/gpu-lock/heavy.lock"))
         lease_path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,20 +164,20 @@ class ModelManager:
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     handle.close()
-                    raise TimeoutError("GPU is reserved by another media task")
+                    raise TimeoutError("Another media task holds the shared resource lock")
                 time.sleep(0.2)
 
     def load(self):
         if self.model is not None:
             return
         import torch
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA unavailable: check Windows NVIDIA driver and Docker WSL2 GPU support")
+        runtime = self.runtime
         self.acquire_lease()
         try:
             from qwen_tts import Qwen3TTSModel
-            name = os.getenv("QWEN_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
-            options = dict(device_map="cuda:0", dtype=torch.bfloat16,
+            name = runtime.model
+            options = dict(device_map="cuda:0" if runtime.device == "cuda" else "cpu",
+                           dtype=getattr(torch, runtime.dtype),
                            attn_implementation="sdpa", low_cpu_mem_usage=True)
             try:
                 self.model = Qwen3TTSModel.from_pretrained(resolve_model_source(name), **options)
@@ -217,14 +272,18 @@ app = FastAPI(title="media-studio TTS", lifespan=lifespan)
 
 @app.get("/health")
 async def health():
-    import torch
+    try:
+        runtime = manager.runtime
+    except ConfigurationError as error:
+        raise HTTPException(503, str(error)) from error
     return {
-        "status": "ok", "version": "1.1.0", "model_loaded": manager.model is not None,
-        "cuda_available": torch.cuda.is_available(),
-        "model": os.getenv("QWEN_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
+        "status": "ok", "version": "2.0.0", "model_loaded": manager.model is not None,
+        "cuda_available": runtime.cuda_available, "device": runtime.device,
+        "model": runtime.model,
         "voices": sorted(p.name for p in manager.voices.glob("*") if p.suffix in {".wav", ".txt"}),
         "cached_prompts": sorted(manager.voice_prompts),
-        "generation": {"max_new_tokens": int(os.getenv("TTS_MAX_NEW_TOKENS", "2048")), "attention": "sdpa", "dtype": "bfloat16"},
+        "generation": {"max_new_tokens": int(os.getenv("TTS_MAX_NEW_TOKENS", "2048")),
+                       "attention": "sdpa", "device": runtime.device, "dtype": runtime.dtype},
     }
 
 
@@ -235,10 +294,12 @@ async def speech(request: SpeechRequest):
             data = await blocking(manager.synthesize, request)
         except (ValueError, FileNotFoundError) as error:
             raise HTTPException(400, str(error)) from error
+        except ConfigurationError as error:
+            raise HTTPException(503, str(error)) from error
         except Exception as error:
             log.exception("TTS synthesis failed")
             await blocking(manager.unload_sync)
-            raise HTTPException(503, "TTS failed; check service logs, CUDA and model size (0.6B is configurable)") from error
+            raise HTTPException(503, "TTS failed. Check service logs, available memory and QWEN_TTS_MODEL.") from error
     return Response(data, media_type="audio/wav" if request.response_format == "wav" else "audio/mpeg")
 
 

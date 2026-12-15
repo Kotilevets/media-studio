@@ -2,23 +2,13 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 root=$(pwd -P)
-case "$root" in /mnt/*) echo 'FAIL: extract this project into ~/media-studio on the Linux filesystem.' >&2; exit 1 ;; esac
-case "$(uname -r | tr '[:upper:]' '[:lower:]')" in *wsl2*|*microsoft-standard*) ;; *) echo 'FAIL: run bootstrap in WSL2 Ubuntu.' >&2; exit 1 ;; esac
-case "$(findmnt -n -o FSTYPE -T "$root")" in ext2|ext3|ext4|btrfs|xfs) ;; *) echo 'FAIL: the project must use a Linux filesystem.' >&2; exit 1 ;; esac
-if [ "$#" -gt 0 ]; then echo "Unknown option: $1" >&2; exit 2; fi
-for command in docker python3; do command -v "$command" >/dev/null || { echo "FAIL: $command is required." >&2; exit 1; }; done
-docker --version
-docker compose version
-docker info >/dev/null
+source scripts/runtime.sh
+if [ "$#" = 1 ] && [ "$1" = --check ]; then studio_configure; exit 0; fi
+if [ "$#" -gt 0 ]; then echo "Usage: bash bootstrap.sh [--check]" >&2; exit 2; fi
+studio_check_path "$root"
+studio_configure
 df -h "$root"
-available=$(df -PB1 "$root" | awk 'NR==2{print $4}')
-if [ "$available" -lt 32212254720 ]; then echo 'FAIL: at least 30 GiB free is required before building/downloading weights.' >&2; exit 1; fi
-docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
-gpu=$(docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits)
-printf '%s\n' "$gpu"
-printf '%s\n' "$gpu" | awk -F, '/NVIDIA GeForce RTX 4060 Laptop GPU/ {if (($2+0)>=7680 && ($2+0)<=8704) ok=1} END {exit !ok}' || {
-  echo 'FAIL: expected RTX 4060 Laptop GPU with about 8 GiB VRAM. Check Docker Desktop WSL2 integration and the Windows driver; do not install Linux NVIDIA drivers.' >&2; exit 1;
-}
+echo 'Check free space on the Docker storage disk too. Allow about 30 GiB for a fresh build and models.'
 mkdir -p workspace/{brand/voice,auth,decks/slidev,videos} .agents/skills .claude empty-project
 if [ ! -e .env ]; then (umask 077; cp .env.example .env); fi
 python3 - <<'PY'
@@ -50,14 +40,10 @@ ln -sfn ../.agents/skills .claude/skills
 # with the publishing skills that were left out on purpose.
 if [ -f .agents/skills/brag/SKILL.md ] && [ -f .agents/skills/ppt-slide-composer/SKILL.md ]; then
   echo 'Skills: the reviewed copies in .agents/ are kept (see .agents/THIRD_PARTY.md); nothing is downloaded.'
-elif command -v npx >/dev/null; then
-  npx --yes skills add latent-spaces/brag --skill brag --agent codex --yes || echo 'WARN: brag skill could not be installed; retry when network access is available.'
-  npx --yes skills add Rory-X/slidev-ppt-agent --agent codex --yes || echo 'WARN: slidev skill could not be installed; retry when network access is available.'
 else
-  echo 'WARN: host npx is unavailable; skill installation skipped. The Docker tools are still built below.'
+  echo 'WARN: bundled skills are missing. Restore .agents from the project checkout for slides and teasers.' >&2
 fi
 export COMPOSE_PARALLEL_LIMIT=1 COMPOSE_BAKE=false
-compose=(docker compose)
 "${compose[@]}" config --quiet
 # Build sequentially to reduce peak RAM; a second up --build is unnecessary.
 "${compose[@]}" build tts
@@ -65,9 +51,7 @@ compose=(docker compose)
 # Containers are always created anew: Docker Desktop does not keep bind mounts
 # of WSL folders across an engine restart, so an old container may hold an
 # empty folder in place of the project. See scripts/start.sh.
-"${compose[@]}" up -d --no-build --force-recreate
-"${compose[@]}" ps
-echo 'Run: bash scripts/verify-runtime.sh'
-echo 'After a reboot, wsl --shutdown or a Docker Desktop restart: bash scripts/start.sh'
+studio_start
+echo 'After a reboot or Docker restart: bash scripts/start.sh'
 echo 'Before starting an MCP agent: set -a; source .env; set +a'
 echo 'Claude Code: node scripts/connect-claude-code.mjs, run with the Node of the computer where Claude Code runs (see README).'

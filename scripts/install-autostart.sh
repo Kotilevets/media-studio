@@ -17,7 +17,8 @@ for argument in "$@"; do
     *) usage ;;
   esac
 done
-case "$root" in /mnt/*) echo 'FAIL: the project must live on the Linux filesystem.' >&2; exit 1 ;; esac
+source scripts/runtime.sh
+studio_check_path "$root"
 case "$root" in *[[:space:]%]*) echo 'FAIL: the project path contains a space or a percent sign; systemd needs a plain path.' >&2; exit 1 ;; esac
 [ "$(id -u)" = 0 ] || { echo 'FAIL: run as root: sudo bash scripts/install-autostart.sh' >&2; exit 1; }
 [ "$(cat /proc/1/comm 2>/dev/null)" = systemd ] || {

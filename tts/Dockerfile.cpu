@@ -1,0 +1,22 @@
+FROM python:3.11-slim-bookworm
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 OMP_NUM_THREADS=4 TTS_DEVICE=cpu
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl ffmpeg libgomp1 libsndfile1 sox libsox-fmt-all \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+# Use the PyTorch CPU index for these two wheels only. Pin the local +cpu
+# builds through dependency resolution so PyPI cannot pull in a CUDA stack.
+RUN --mount=type=cache,id=media-studio-tts-cpu-pip,target=/root/.cache/pip,sharing=locked \
+    python -m pip install --retries 8 --timeout 90 --no-deps \
+    --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchaudio==2.5.1+cpu
+COPY tts/requirements.txt ./requirements.txt
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN --mount=type=cache,id=media-studio-tts-cpu-pip,target=/root/.cache/pip,sharing=locked \
+    python -m pip install --index-url "${PIP_INDEX_URL}" --retries 8 --timeout 90 \
+    torch==2.5.1+cpu torchaudio==2.5.1+cpu -r requirements.txt \
+    && python -m pip check \
+    && python -c "import torch, torchaudio, qwen_tts; assert torch.version.cuda is None"
+COPY tts/server.py ./server.py
+EXPOSE 8004
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8004", "--workers", "1"]
