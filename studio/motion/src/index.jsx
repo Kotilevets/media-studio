@@ -1,31 +1,12 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React from 'react';
+import { Fit } from './Fit.jsx';
+import { Library } from './Library.jsx';
 import { AbsoluteFill, Composition, Img, registerRoot, useCurrentFrame, useVideoConfig } from 'remotion';
 import { Orbit } from './Orbit.jsx';
 
 const defaults = { fps: 30, frames: 150, template: 'title', title: 'Media Studio', subtitle: '', accent: '#38bdf8' };
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const ease = t => 1 - (1 - Math.min(1, Math.max(0, t))) ** 4;
-
-// Use the browser's real system font metrics. This also handles long unbroken words
-// and Cyrillic fallback fonts without measuring the text again on each frame.
-function Fit({ children, width, maxSize, maxHeight, style }) {
-  const ref = useRef(null);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    // At mount the Remotion viewport can still be narrower than the video.
-    // Measure against the known composition column, never its parent's
-    // transient width. A zero-width box would reduce every line to 1px.
-    let low = 18, high = maxSize;
-    while (low < high) {
-      const size = Math.ceil((low + high) / 2);
-      node.style.fontSize = size + 'px';
-      if (node.scrollHeight <= maxHeight && node.scrollWidth <= node.clientWidth) low = size;
-      else high = size - 1;
-    }
-    node.style.fontSize = low + 'px';
-  }, [children, width, maxHeight, maxSize]);
-  return <div ref={ref} style={{ width, overflowWrap: 'anywhere', textWrap: 'balance', ...style }}>{children}</div>;
-}
 
 function Headline({ title, subtitle, accent, intro, compact = false }) {
   return (
@@ -110,7 +91,8 @@ function Chart({ data, intro, accent, ...props }) {
   );
 }
 
-function StudioScene({ template, title, subtitle, accent, image, data }) {
+function StudioScene(props) {
+  const { template, title, subtitle, accent, image, data } = props;
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const progress = durationInFrames === 1 ? 1 : frame / (durationInFrames - 1);
@@ -126,7 +108,9 @@ function StudioScene({ template, title, subtitle, accent, image, data }) {
     <AbsoluteFill style={{ overflow: 'hidden', color: '#f9f9f8',
       fontFamily: 'Inter, "Segoe UI", "DejaVu Sans", sans-serif',
       background: `radial-gradient(ellipse at 76% 44%, ${color}28, transparent 46%), linear-gradient(125deg,#0f172a,#070b13 70%)` }}>
-      {template === 'chart' ? <Chart {...copy} data={data} /> : <>
+      {!['title', 'chart', 'orbit'].includes(template)
+        ? <Library {...props} accent={color} time={time} progress={progress} />
+        : template === 'chart' ? <Chart {...copy} data={data} /> : <>
         {template === 'orbit' ? <Orbit accent={color} time={time} /> :
           <TitleArt accent={color} image={image} time={time} progress={progress} />}
         <div style={{ position: 'absolute', left: 120, top: 42, height: 830, width: 860,

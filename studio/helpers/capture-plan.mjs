@@ -1,4 +1,35 @@
 import { slug } from './common.mjs';
+import { cacheKey } from './artifact-cache.mjs';
+
+export const wordSignature = timing => cacheKey(timing.scenes.map(scene =>
+  [scene.id, (scene.words || []).map(word => word.start_sec)]));
+
+// Words keep their scene-local times even when a partial capture rebases the scene.
+export function stepTime(step, sceneMap) {
+  if (step.at_word === undefined) return step.at_sec;
+  if (step.at_sec !== undefined) throw new Error('Use either at_word or at_sec');
+  if (!step.scene_id || !Number.isInteger(step.at_word) || step.at_word < 1) {
+    throw new Error('at_word requires a scene_id and a one-based word index');
+  }
+  const scene = sceneMap.get(String(step.scene_id));
+  const word = scene?.words?.[step.at_word - 1];
+  if (!Number.isFinite(scene?.start_sec) || !Number.isFinite(word?.start_sec) ||
+      word.start_sec < 0 || !(word.start_sec < scene.duration_sec)) {
+    throw new Error(`Cannot resolve at_word ${step.at_word} in scene ${step.scene_id}. Check timings_json and the spoken word index`);
+  }
+  return scene.start_sec + word.start_sec;
+}
+
+export function privacyFilter(masks, viewport) {
+  if (!Array.isArray(masks) || masks.length > 16) throw new Error('Expected up to 16 privacy_masks');
+  return masks.map(({ x, y, width, height }) => {
+    if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1 ||
+        x + width > viewport.width || y + height > viewport.height) {
+      throw new Error('Privacy mask must be a nonempty rectangle inside the capture viewport');
+    }
+    return `drawbox=x=${x}:y=${y}:w=${width}:h=${height}:color=0x0F172A:t=fill`;
+  }).join(',');
+}
 
 export function selectCaptureScenes(previous, request, timing) {
   if (!timing?.scenes?.length) throw new Error('Partial capture requires scene timings from tts_generate');

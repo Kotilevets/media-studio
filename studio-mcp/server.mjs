@@ -4,6 +4,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { motionSchema, motionTemplates } from '../studio/helpers/motion.mjs';
+import { planVideo } from '../studio/helpers/director.mjs';
 import { TaskQueue } from '../studio/helpers/common.mjs';
 import { ttsGenerate, captureUi, renderVideo, buildSlidev, v2Control, inspectMedia, shutdownPreviews } from './tools.mjs';
 
@@ -17,19 +19,24 @@ const step = z.object({
   x: z.number().min(0).max(3840).optional(), y: z.number().min(0).max(2160).optional(),
   dx: z.number().min(-10000).max(10000).optional(), dy: z.number().min(-10000).max(10000).optional(),
   duration_ms: z.number().min(0).max(600000).optional(), duration_sec: z.number().min(0).max(600).optional(),
+  keep_visible: z.string().trim().min(1).max(1000).optional().describe('CSS selector of a region that smart zoom must keep visible for this action'),
+  at_word: z.number().int().min(1).max(2000).optional().describe('One-based spoken word index in scene_id. Omit at_sec.'),
   at_sec: z.number().min(0).max(3600).optional(), delay_ms: z.number().min(10).max(500).optional(),
   timeout_ms: z.number().min(100).max(60000).optional(),
 });
 const renderMode = z.enum(['demo_ui', 'brag_hyperframes', 'slides_video', 'remotion']);
 const layout = z.enum(['window', 'full']);
+const controls = {
+  camera: z.enum(['auto','smart','off']).optional(),
+  caption_style: z.enum(['plain','words']).optional(),
+};
+const motion = motionSchema(z);
+const seed = z.number().int().min(0).max(4294967295).optional();
 const renderScene = z.object({
+  ...controls,
   id: id.optional(), mode: renderMode.optional(), layout: layout.optional(),
   silent: z.boolean().optional().describe('Require duration_sec and omit narration for a silent scene. Effects are optional.'),
-  motion: z.object({
-    template: z.enum(['title', 'chart', 'orbit']), title: z.string().trim().min(1).max(96),
-    subtitle: z.string().max(144).optional(), accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-    data: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.number().finite().min(0).max(999999999) })).min(1).max(6).optional(),
-  }).strict().optional(),
+  motion: motion.optional(),
   effects: z.array(z.object({ path: file, at_sec: z.number().min(0).max(602).optional(),
     gain: z.number().min(0).max(1).optional() }).strict()).max(8).optional(),
   source_video: file.optional(), narration_audio: file.optional(), subtitle_text: z.string().max(2000).optional(),
@@ -58,11 +65,11 @@ function instructionsFor(hostDir) {
 }
 
 function buildServer(hostDir) {
-  const server = new McpServer({ name: 'media-studio', version: '2.0.0' }, { instructions: instructionsFor(hostDir) });
+  const server = new McpServer({ name: 'media-studio', version: '2.4.0' }, { instructions: instructionsFor(hostDir) });
   const register = (name, description, inputSchema, handler) => server.registerTool(name, { description, inputSchema }, args => queue.run(async () => {
     try {
       const result = await handler(args);
-      if (name === 'inspect_media') return { content: [{ type: 'text', text: JSON.stringify({ files: result.files }) }, ...result.content] };
+      if (name === 'inspect_media') return { content: [{ type: 'text', text: JSON.stringify({ files: result.files, quality: result.quality }) }, ...result.content] };
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     } catch (error) {
       console.error(`[${name}]`, error.message);
@@ -71,22 +78,39 @@ function buildServer(hostDir) {
   }));
   register('tts_generate', 'Generate or patch scene speech. Reuse audio by text, model and voice-reference hashes. Preserve scene IDs; scene_updates edits existing scenes only. Timings align to video frames; unload TTS in finally.', {
     project_slug: id, voice: id.optional(), language: z.string().optional(),
+    engine: z.enum(['auto','qwen','f5-v002','f5-v003']).optional(),
+    voice_job: id.nullable().optional(), seed,
+    voice_profile: z.enum(['neutral','lecture','demo','expressive']).optional(),
+    glossary: z.record(z.string().min(1).max(96), z.string().min(1).max(200)).optional(),
+    alignment_mode: z.enum(['auto','whisper','energy','off']).optional(),
     provider: z.enum(['auto', 'local']).optional(), pause_ms: z.number().int().min(0).max(2000).optional(),
     fps: z.union([z.literal(30), z.literal(60)]).optional(), reuse_cache: z.boolean().default(true),
     force_scene_ids: z.array(id).max(50).optional(), auto_unload: z.boolean().default(true),
-    scenes: z.array(z.object({ id, tts_text: z.string().min(1).max(2000), subtitle_text: z.string().min(1).max(2000) })).min(1).max(50).optional(),
-    scene_updates: z.array(z.object({ id, tts_text: z.string().min(1).max(2000).optional(), subtitle_text: z.string().min(1).max(2000).optional() })).min(1).max(50).optional(),
+    scenes: z.array(z.object({ id, seed, voice_take_id: id.nullable().optional(), tts_text: z.string().min(1).max(2000), subtitle_text: z.string().min(1).max(2000) })).min(1).max(50).optional(),
+    scene_updates: z.array(z.object({ id, seed, voice_take_id: id.nullable().optional(), tts_text: z.string().min(1).max(2000).optional(), subtitle_text: z.string().min(1).max(2000).optional() })).min(1).max(50).optional(),
   }, ttsGenerate);
   register('capture_ui', 'Record a headless UI with cursor and screenshots. scene_ids records a contiguous selected range; use separate calls for disjoint scenes. Replay preceding/setup steps before the final interval. Returns per-scene clips/actions for render_video scene_updates.', {
     project_slug: id, base_url: z.string().url().optional(), auth_profile: id.optional(), timings_json: file.optional(),
+    privacy_masks: z.array(z.object({
+      x:z.number().int().min(0), y:z.number().int().min(0),
+      width:z.number().int().positive(), height:z.number().int().positive(),
+    }).strict()).max(16).optional(),
     viewport: z.object({ width: z.number().int().min(640).max(3840), height: z.number().int().min(360).max(2160) }).optional(),
     fps: z.union([z.literal(30), z.literal(60)]).optional(), steps: z.array(step).max(250).optional(),
     scene_ids: z.array(id).min(1).max(50).optional(), setup_steps: z.array(step).max(250).optional(),
   }, captureUi);
-  register('render_video', 'Incremental 1080p. Supply scenes first, then scene_updates by id or sync_tts. For remotion pass motion with a title, chart (data rows) or 3D orbit template. Optional local image_path for title. Set layout full for edge-to-edge output. Local effects mix over speech or explicit silent scenes. Returns rendered/reused scene IDs.', {
+  register('plan_video', 'Build a local storyboard after tts_generate. Supply a shot per ID and verified sources for quantities or quotations. Use the render object in render_video. No rendering or generation of facts.', {
+    project_slug:id,
+    shots:z.array(z.object({
+      id, intent:z.enum(['auto','demo','explain','quote','history','changes','selection','compare','trend']).default('auto'),
+      graphic:motion.partial({template:true}).optional(), source:z.string().trim().min(1).max(500).optional(),
+      source_video:file.optional(), actions_json:file.optional(),
+    }).strict()).min(1).max(50),
+  }, planVideo);
+  register('render_video', 'Incremental 1080p. Supply scenes first, then scene_updates by id or sync_tts. For remotion pass motion with one of these templates ' + motionTemplates.join(', ') + '. Optional local image_path for title. Set layout full for edge-to-edge output. Local effects mix over speech or explicit silent scenes. Returns rendered/reused scene IDs.', {
     project_slug: id, mode: renderMode.optional(), layout: layout.optional(),
     source_video: file.optional(), narration_audio: file.optional(), subtitles_srt: file.optional(), actions_json: file.optional(), timings_json: file.optional(),
-    burn_subtitles: z.boolean().optional(), zoom_on_clicks: z.boolean().optional(),
+    ...controls, burn_subtitles: z.boolean().optional(), zoom_on_clicks: z.boolean().optional(),
     brand_bg: z.string().max(150).optional(), output_name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}\.mp4$/).optional(),
     fps: z.union([z.literal(30), z.literal(60)]).optional(), pause_ms: z.number().int().min(0).max(2000).optional(),
     reuse_cache: z.boolean().default(true), force_scene_ids: z.array(id).max(100).optional(), sync_tts: z.boolean().default(false),
@@ -103,7 +127,11 @@ function buildServer(hostDir) {
     resolves: z.array(z.string().regex(/^c\d+$/)).max(40).optional(),
     model: z.string().max(100).optional(),
   }, v2Control);
-  register('inspect_media', 'Extract evenly spaced MP4 frames or PDF pages as MCP image blocks. The agent must inspect these images and fix visual defects before delivery.', {
+  register('inspect_media', 'Extract MP4 frames or PDF pages. Optional technical QC, targeted scenes or explicit times/pages. Reports do not replace visual and audio review. Return evidence as MCP image blocks. The agent must inspect these images and fix visual defects before delivery.', {
+    quality_check: z.boolean().default(false),
+    timestamps_sec: z.array(z.number().nonnegative()).min(1).max(12).optional(),
+    pages: z.array(z.number().int().positive()).min(1).max(12).optional(),
+    scene_ids: z.array(id).min(1).max(12).optional(),
     file_path: file, frame_count: z.number().int().min(1).max(12).default(6),
   }, inspectMedia);
   return server;
@@ -130,7 +158,7 @@ const app = http.createServer(async (req, res) => {
   }
   if (req.url === '/health' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok', version: '2.0.0', transport: 'streamable-http', tools: 6 })); return;
+    res.end(JSON.stringify({ status: 'ok', version: '2.4.0', transport: 'streamable-http', tools: 7 })); return;
   }
   if (req.url !== '/mcp') { res.writeHead(404); res.end(); return; }
   if (!permittedRequest(req)) { res.writeHead(403); res.end('Forbidden host, origin or bearer token'); return; }

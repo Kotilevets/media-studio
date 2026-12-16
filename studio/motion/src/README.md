@@ -6,14 +6,14 @@ count and reads any local image before calling the composition.
 
 | Prop | Input |
 | --- | --- |
-| `template` | `title`, `chart` or `orbit` |
+| `template` | One of the 23 [studio templates](../../../docs/MOTION.md) |
 | `fps` | 30 or 60 |
 | `frames` | 1–36,120 whole frames, including any pause |
 | `title` | 1–96 characters |
 | `subtitle` | Optional secondary text, up to 144 characters |
 | `accent` | Six-digit hex colour, default `#38bdf8`. Dark colours are lightened for contrast. |
 | `image` | Optional for `title` only. Base64 PNG, JPEG or WebP data URI, ideally a still image with a centred subject. |
-| `data` | Required for `chart` only. An ordered array of 1–6 objects with a `label` of 1–40 characters and a finite numeric `value` from 0 to 999,999,999. |
+| `data` | Numeric series. The chart below takes 1–6 nonnegative values. See the [catalog](../../../examples/motion-library.json) for each template's parameters. |
 
 For example, this scene runs for four seconds.
 
@@ -40,4 +40,5 @@ The title uses animated contours when no image is supplied. The orbit scene
 uses WebGL 2 and seeks its Three.js objects to the current frame. The templates
 use system fonts with Cyrillic support, make no external asset requests and
 leave the bottom 170 pixels clear of text for the studio's separate captions.
-All three scenes are silent. The studio handles narration and timing.
+All scenes are silent. The studio handles narration and timing.
+Add every new source file to the motion cache key in `helpers/motion.mjs`.

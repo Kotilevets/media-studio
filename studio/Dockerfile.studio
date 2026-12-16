@@ -48,11 +48,12 @@ COPY studio/motion/package*.json ./
 RUN npm ci --no-audit --no-fund --ignore-scripts
 COPY studio/motion/ ./
 RUN npm run build
-ENV STUDIO_MOTION_DIR=/opt/studio/motion
+ENV STUDIO_MOTION_DIR=/opt/studio/motion STUDIO_HELPERS_DIR=/opt/studio-helpers
 COPY studio/v2-wrapper.sh /usr/local/bin/v2
 COPY studio/helpers /opt/studio-helpers
 COPY studio-mcp /opt/studio-mcp
 COPY scripts/smoke-demo.mjs /opt/studio-scripts/smoke-demo.mjs
+COPY examples/motion-library.json /opt/examples/motion-library.json
 COPY tests /opt/studio-tests
 RUN chmod +x /usr/local/bin/v2 && v2 --version
 WORKDIR /workspace

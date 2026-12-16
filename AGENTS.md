@@ -31,6 +31,12 @@ For narrated media produce audio first: `tts_generate` → exact scene durations
 unloaded before browser/render/export work. Tools share a queue and an OS GPU
 lease; do not invoke helpers directly to evade these locks.
 
+For an optional [storyboard](docs/STUDIO-2.4.md), call `plan_video` after
+speech and any UI capture. Supply one shot per scene ID and a verified
+`source` for data, tables and quotations. Review the warnings and pass
+its `render` object to `render_video`. For local F5 voice takes, follow
+the [Voice Lab bridge](voice_lab/BRIDGE.md). Qwen is still the default.
+
 Preserve stable scene IDs across revisions. For a correction, send only the
 changed scene fields through `tts_generate(scene_updates=...)`; unchanged voice
 tracks are reused. If the UI or narration timing changed, use
@@ -80,15 +86,16 @@ voice stay.
 | 1–3 minute customer product demo | `tts_generate`, `capture_ui`, `render_video`, `inspect_media`, local `v2_control` |
 | Titles, data charts or 3D inserts | `motion-design`, `remotion-best-practices`, then `render_video` with per-scene `mode: "remotion"` |
 
-## Motion graphics in 2.0
+## Motion graphics in 2.4.0
 
 Read [the scene guide](docs/MOTION.md) and [skill sources](docs/AUTHORING-SKILLS.md).
 The new project skills are reviewed local adaptations. Studio rules take
 precedence over examples in their references. Use the existing queue and
 local GPU lease for all renders. Keep product data and private voice files local.
 
-Use the tested templates `title`, `chart` and `orbit`. A chart must use verified
-values. Remotion fills the frame by default. For any other scene set
+Use the 23 templates in the [scene guide](docs/MOTION.md), including
+`title`, `chart` and `orbit`. Use verified chart values. Remotion fills
+the frame by default. For any other scene set
 `layout: "full"` to remove the window. An explicitly unvoiced scene uses
 `silent: true` and `duration_sec`. The `effects` list adds local sound effects
 to either type of scene. No music. Inspect the result and save local versions

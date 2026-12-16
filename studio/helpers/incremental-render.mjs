@@ -3,19 +3,20 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { safePath, readJson, run, probe, buildTimings, isMain, slug } from './common.mjs';
 import { ArtifactCache, atomicJson, optionalJson, cacheKey, fileHash, treeHash, copyIfChanged, mergeScenes, timingSignature } from './artifact-cache.mjs';
-import { parseSrt, serializeSrt, sliceCaptions } from './captions.mjs';
+import { parseSrt, serializeSrt, sliceCaptions, wordCaptions } from './captions.mjs';
+import { wordSignature } from './capture-plan.mjs';
 import { joinNarration } from './audio-pipeline.mjs';
 import { compose, chooseEncoder } from './video-composer.mjs';
 import { mixEffects, normalizeEffects } from './effects.mjs';
 import { motionProps, motionVersion } from './motion.mjs';
 
-const STYLE_KEYS = ['mode', 'layout', 'fps', 'pause_ms', 'brand_bg', 'burn_subtitles', 'zoom_on_clicks', 'intro_text', 'outro_text', 'output_name'];
+const STYLE_KEYS = ['mode', 'layout', 'fps', 'pause_ms', 'brand_bg', 'burn_subtitles', 'zoom_on_clicks', 'camera', 'caption_style', 'intro_text', 'outro_text', 'output_name'];
 const DEFAULTS = { mode: 'demo_ui', fps: 30, pause_ms: 350, brand_bg: '#0f172a,#312e81',
-  burn_subtitles: true, zoom_on_clicks: true, output_name: 'final.mp4' };
+  burn_subtitles: true, zoom_on_clicks: true, camera: 'auto', caption_style: 'plain', output_name: 'final.mp4' };
 
 async function engineIdentity() {
   const hash = createHash('sha256');
-  for (const file of ['common.mjs', 'artifact-cache.mjs', 'audio-pipeline.mjs', 'captions.mjs', 'video-composer.mjs', 'incremental-render.mjs', 'motion.mjs']) {
+  for (const file of ['common.mjs', 'artifact-cache.mjs', 'audio-pipeline.mjs', 'camera.mjs', 'captions.mjs', 'video-composer.mjs', 'incremental-render.mjs', 'motion.mjs']) {
     hash.update(await fs.readFile(new URL(file, import.meta.url)));
   }
   hash.update(await fs.readFile('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'));
@@ -73,7 +74,9 @@ async function seedScenes(request, directory, globals, dependencies, cache) {
   if ((recording?.timings_signature || recording?.timings_sha256) && request.source_video && timing && recording.raw_video === await safePath(request.source_video)) {
     const timingPath = request.timings_json || path.join(directory, 'timings.json');
     const matches = recording.timings_signature ? recording.timings_signature === timingSignature(timing) : recording.timings_sha256 === await fileHash(timingPath);
-    if (!matches) throw new Error('Capture and narration timings differ: recapture the UI, or patch individual scenes');
+    if (!matches || (recording.word_signature && recording.word_signature !== wordSignature(timing))) {
+      throw new Error('Capture and narration timings differ: recapture the UI, or patch individual scenes');
+    }
   }
   const definitions = request.scenes || (globals.mode === 'brag_hyperframes' ? [{ id: 'main' }] :
     (timing?.scenes?.length ? timing.scenes.map(item => ({ id: item.id })) : [{ id: 'main' }]));
@@ -96,6 +99,9 @@ async function seedScenes(request, directory, globals, dependencies, cache) {
     const timed = timing?.scenes?.find(item => item.id === id);
     const scene = { ...definition, id, mode: definition.mode || globals.mode };
     scene.subtitle_text = definition.subtitle_text ?? timed?.subtitle_text ?? '';
+    if (!scene.silent && timed?.words && (request.timings_json || (!definition.narration_audio && narrationMatchesSpeech))) {
+      scene.words = timed.words;
+    }
     if (definition.silent) {
       if (definition.narration_audio || request.narration_audio) throw new Error('Silent scenes cannot include narration_audio');
       checkSilentDuration(scene.duration_sec);
@@ -170,6 +176,8 @@ async function validateScenes(scenes, dependencies, directory, globals) {
     const scene = { ...definition };
     if (!['demo_ui', 'slides_video', 'brag_hyperframes', 'remotion'].includes(scene.mode)) throw new Error(`Invalid mode for scene ${scene.id}`);
     if (scene.layout !== undefined && !['window', 'full'].includes(scene.layout)) throw new Error('Invalid scene layout');
+    if (!['auto', 'smart', 'off'].includes(scene.camera ?? globals.camera)) throw new Error('Invalid scene camera');
+    if (!['plain', 'words'].includes(scene.caption_style ?? globals.caption_style)) throw new Error('Invalid scene caption_style');
     if (scene.silent) {
       if (scene.narration_audio) throw new Error('Silent scenes cannot include narration_audio');
       scene.narration_audio = await dependencies.silentTrack(directory, scene.duration_sec);
@@ -180,6 +188,10 @@ async function validateScenes(scenes, dependencies, directory, globals) {
     if (scene.actions_json) { scene.actions = await readJson(scene.actions_json); delete scene.actions_json; }
     const audio = await dependencies.probe(scene.narration_audio);
     if (!Number.isFinite(audio.duration) || audio.duration <= 0 || audio.duration > 600) throw new Error('Each scene audio must be between 0 and 600 seconds');
+    if (scene.mode === 'remotion' && scene.motion?.template === 'flow' &&
+        scene.motion.items?.some(item => item?.at_sec >= audio.duration)) {
+      throw new Error('Flow cue outside narration in scene ' + scene.id);
+    }
     if (scene.source_start_sec !== undefined) {
       if (scene.mode !== 'demo_ui' || !Number.isFinite(scene.source_start_sec) || scene.source_start_sec < 0 || scene.source_start_sec > 3600) throw new Error('Invalid scene source_start_sec');
       const duration = scene.duration_sec || audio.duration;
@@ -249,15 +261,23 @@ export async function renderIncremental(request, directory, overrides = {}) {
       const scene = definitions.find(item => item.id === update.id);
       if (update.silent && !update.narration_audio) delete scene.narration_audio;
       if (update.narration_audio && !update.silent) scene.silent = false;
+      if (update.narration_audio || update.silent) delete scene.words;
     }
     if (request.narration_audio || request.actions_json) {
       if (definitions.length !== 1) throw new Error('Patch multi-scene narration/actions with per-scene fields or sync_tts; full recordings require full sources');
       definitions = definitions.map(scene => ({ ...scene,
-        ...(request.narration_audio ? { silent: false, narration_audio: request.narration_audio } : {}),
+        ...(request.narration_audio ? { silent: false, narration_audio: request.narration_audio, words: undefined } : {}),
         ...(request.actions_json ? { actions_json: request.actions_json } : {}) }));
     }
     for (const update of request.scene_updates || []) if (update.subtitle_text !== undefined && !update.subtitles_srt) {
       const scene = definitions.find(item => item.id === update.id); delete scene.captions_srt; delete scene.subtitles_srt;
+    }
+    if (request.sync_tts || request.timings_json) {
+      for (const scene of definitions) {
+        const override = request.narration_audio || request.scene_updates?.some(item => item.id === scene.id && item.narration_audio);
+        const timed = reference?.scenes?.find(item => item.id === scene.id);
+        scene.words = scene.silent || (override && !request.timings_json) ? undefined : timed?.words;
+      }
     }
   }
   const scenes = await validateScenes(definitions, dependencies, directory, globals);
@@ -268,7 +288,15 @@ export async function renderIncremental(request, directory, overrides = {}) {
     if (external) scene.definition.captions_srt = sliceCaptions(external, timing.scenes[index].start_sec, timing.scenes[index].interval_sec);
     else if (scene.definition.subtitles_srt) scene.definition.captions_srt = await fs.readFile(await safePath(scene.definition.subtitles_srt, { mustExist: true }), 'utf8');
     scene.captions = scene.definition.captions_srt ?? (scene.definition.subtitle_text?.trim() ? buildTimings([scene.definition], [scene.duration], 0).srt : '');
-    parseSrt(scene.captions);
+    const cues = parseSrt(scene.captions);
+    if (scene.definition.words?.length) timing.scenes[index].words = scene.definition.words;
+    if (globals.burn_subtitles && cues.length && !scene.definition.silent &&
+        (scene.definition.caption_style ?? globals.caption_style) === 'words') {
+      const { ass, srt } = wordCaptions(cues, scene.definition.words, scene.duration, scene.definition.actions, {
+        intro_text: index === 0 && globals.intro_text, outro_text: index === scenes.length - 1 && globals.outro_text });
+      scene.captions_ass = ass;
+      scene.captions = srt;
+    }
   }
   if (timing.total_duration_sec > 3600) throw new Error('Maximum timeline duration is one hour');
   const force = new Set(request.force_scene_ids || []);
@@ -282,11 +310,14 @@ export async function renderIncremental(request, directory, overrides = {}) {
     for (let index = 0; index < scenes.length; index++) {
       const scene = scenes[index], details = timing.scenes[index];
       const layout = scene.definition.layout ?? globals.layout ?? (scene.definition.mode === 'remotion' ? 'full' : 'window');
-      const style = { layout, fps: globals.fps, brand_bg: globals.brand_bg, zoom_on_clicks: globals.zoom_on_clicks,
+      const camera = scene.definition.camera ?? globals.camera;
+      const zoom = camera === 'smart' || (camera === 'auto' && globals.zoom_on_clicks);
+      const style = { layout, fps: globals.fps, brand_bg: globals.brand_bg, camera, zoom_on_clicks: zoom,
+        captions_ass: scene.captions_ass,
         intro_text: index === 0 ? (globals.intro_text || '') : '', outro_text: index === scenes.length - 1 ? (globals.outro_text || '') : '',
         captions: globals.burn_subtitles ? scene.captions : null };
       const key = cacheKey({ pipeline: 'scene-render-v1', engine: identity, encoder: selectedEncoder, input: scene.input,
-        actions: globals.zoom_on_clicks ? scene.definition.actions || { actions: [] } : null, frames: details.frame_count, style });
+        actions: zoom ? scene.definition.actions || { actions: [] } : null, frames: details.frame_count, style });
       const artifact = await cache.obtain('segments', key, 'mp4', async output => {
         const sceneWork = await safePath(path.join(work, key));
         await fs.mkdir(sceneWork, { recursive: true });
@@ -358,7 +389,7 @@ export async function renderIncremental(request, directory, overrides = {}) {
     return saved;
   });
   await atomicJson(path.join(directory, '.render-state.json'), { version: 1, globals, scenes: savedScenes });
-  const result = { file_path: output, size_bytes: (await fs.stat(output)).size, duration_sec: timing.total_duration_sec,
+  const result = { file_path: output, sha256: final.sha256, size_bytes: (await fs.stat(output)).size, duration_sec: timing.total_duration_sec,
     codec: encoder, width: 1920, height: 1080, fps: globals.fps, frame_count: totalFrames,
     rendered_scene_ids: rendered.generated, reused_scene_ids: rendered.reused, assembly_reused: final.reused,
     narration_audio: narration.file, subtitles_srt: subtitlePath, timings_json: timingPath,

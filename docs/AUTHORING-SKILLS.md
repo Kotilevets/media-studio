@@ -11,9 +11,15 @@ renderer, enable a new service or change the default route for demos.
 | Create local motion graphics | `remotion-best-practices` | “Create a silent 30 fps title card and a chart comparing 82 orders last week with 96 this week.” |
 
 For Remotion, send a `motion` object on each scene. The project skill
-includes a two-scene JSON example. The supported templates are `title`,
-`chart` and `orbit`. Use a local `image_path` on a title scene, outside
-`motion`. For narration, generate speech first and keep the returned timing.
+includes a two-scene JSON example. Use the [scene guide](MOTION.md) and
+[catalog](../examples/motion-library.json) for all 23 templates available in
+Media Studio 2.4.0. The original `title`, `chart` and `orbit` remain supported.
+Use a local `image_path` on a title scene, outside `motion`.
+For narration, generate speech first and keep the returned timing.
+See the [Voice Lab bridge](../voice_lab/BRIDGE.md) for local F5 takes.
+The optional [storyboard step](STUDIO-2.4.md) accepts one shot per scene
+through `plan_video`. Supply verified sources for data, tables and quotations.
+Review its warnings and send the returned `render` object to `render_video`.
 For intentional silence, specify `silent: true` and `duration_sec` on the
 scene. The studio accepts structured data for this route. Arbitrary React
 components and scripts are outside its scope.

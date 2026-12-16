@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; worker-src blob:; connect-src blob:; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>Запись голоса · Media Studio</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#89eaca;--muted:#aec3d1;--border:#314558;--danger:#ff9187}
+body{margin:0;background:#0b1521;color:#f6f7f4;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1120px,93%);margin:0 auto 60px}
+header,.row,.controls,.transport,.take,.cue{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.row,.cue{justify-content:space-between}
+header{padding:21px 0;border-bottom:1px solid var(--border);margin-bottom:20px}
+.logo{display:flex;align-items:center;gap:12px;font-weight:650;font-size:19px}
+small,.hint,details{color:var(--muted);font-size:15px}
+#status{display:inline-flex;align-items:center;gap:9px;color:var(--muted)}
+#status:before{content:"";height:10px;width:10px;border-radius:100%;background:currentColor}
+#status.active{color:var(--danger);font-weight:bold}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,34px);line-height:1.2;letter-spacing:-.02em}
+#instructions{margin:7px 0 16px;color:#c5d3dd}
+button,select,.download{font:600 16px system-ui;cursor:pointer;background:#1a2c3e;color:inherit;padding:12px 19px;border:1px solid #455e72;border-radius:10px;min-height:47px}
+button:disabled,select:disabled{opacity:.48;cursor:default}
+button:hover:enabled,select:hover:enabled{border-color:var(--mint)}
+:focus-visible{outline:3px solid #ffdc8c;outline-offset:3px}
+#record,.download{border-color:transparent;background:var(--mint);color:#08241e;text-decoration:none}
+#stop:enabled{background:var(--danger);color:#370c0b;border-color:transparent}
+.desk{border:1px solid var(--border);border-radius:18px;background:#111f2f;overflow:hidden}
+.script{padding:22px clamp(18px,3vw,36px)}
+.cue{color:var(--mint);font-weight:600;letter-spacing:.04em}
+#file,#timer,#levelText{font:500 17px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+#file{color:var(--muted)}#timer{font-size:23px}
+#current{font:500 clamp(29px,3.55vw,47px)/1.28 Georgia,"Times New Roman",serif;min-height:3.85em;margin:19px 0;text-wrap:pretty}
+mark{background:none;color:var(--mint)}
+#following{color:var(--muted);min-height:3em;font-size:17px}
+nav{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+nav small{margin-left:auto}
+.transport{padding:18px clamp(18px,3vw,36px);background:#15283a;border-top:1px solid var(--border)}
+.meter{flex:1;min-width:190px;height:12px;position:relative;background:linear-gradient(to right,#89eaca 0 76%,#ffdb85 76% 93%,#ff9187 93%);overflow:hidden;border-radius:6px}
+#mask{position:absolute;background:#344b5e;inset:0 auto 0 0;width:100%;will-change:transform}
+#levelText{font-size:14px;min-width:85px;text-align:right}
+#hint{margin:14px 0 0}
+#warning{color:#ffdc8c;margin-top:7px}
+h2{font-size:21px;margin:18px 0 10px}
+.take{border-top:1px solid var(--border);padding:12px 0;justify-content:space-between}
+.take audio{flex:1;max-width:520px;min-width:180px;height:42px}
+summary{cursor:pointer;color:var(--mint);margin:18px 0 8px}details li{margin-bottom:7px}
+@media(max-width:670px){header{margin-bottom:16px;padding:13px 0;gap:5px}.logo{font-size:17px}
+nav small{margin-left:0}button,select,.download{font-size:15px;padding:10px 12px}.transport{gap:10px}.meter{min-width:95px}
+#current{min-height:0}#following{font-size:15px}#timer{font-size:19px}.take audio{order:3;flex-basis:100%}}
+</style>
+<main>
+<header>
+<div class="logo"><svg width="35" height="27" viewBox="0 0 35 27" aria-hidden="true"><path d="M2 12v4M8 7v13M14 2v23M20 6v15M26 10v7M32 12v3" fill="none" stroke="#89eaca" stroke-width="3.5" stroke-linecap="round"/></svg>Media Studio <small> / Голос</small></div>
+<span id="status" role="status">Микрофон выключен</span>
+</header>
+<div class="row"><h1 id="heading">Пробная запись</h1><select id="group" aria-label="Блок для записи"></select></div>
+<p id="instructions"></p>
+<div class="desk">
+<section class="script">
+<div class="cue"><span id="label"></span><span id="file"></span></div>
+<article id="current" aria-live="polite"></article>
+<p id="following"></p>
+<nav aria-label="Фразы"><button id="back">← Назад</button><button id="next">Далее →</button><small>Пробел или → вперёд &nbsp; · &nbsp; ← назад</small></nav>
+</section>
+<section class="transport" aria-label="Управление микрофоном">
+<div class="controls"><button id="record">● Начать запись</button><button id="stop" disabled>■ Стоп</button></div>
+<span id="timer">00:00</span><div class="meter" role="img" aria-label="Уровень микрофона"><div id="mask"></div></div><span id="levelText">−∞ дБ</span>
+</section>
+</div>
+<p id="hint" class="hint" role="status">Моно WAV PCM · 48 кГц · 16 бит. Запись остаётся на этом устройстве. После остановки скачайте файл.</p>
+<p id="warning" role="alert"></p>
+<section id="results" hidden><h2>Ваши записи</h2><p class="hint">Прослушайте и скачайте каждый файл до закрытия страницы. Проверьте, что он появился в папке загрузок.</p><div id="takes"></div></section>
+<details><summary>Как получить чистую запись</summary><ol>
+<li>Откройте файл в Chrome или Edge на компьютере. Подключите микрофон, выберите его в браузере и отключите звуковые эффекты в настройках устройства.</li>
+<li>Сначала запишите пробу. Оставьте три секунды тишины в начале, затем прочитайте только три предложения. Убедитесь, что голос слышен отчётливо и без перегруза.</li>
+<li>Для основной записи выберите блок 01 и начните с первой фразы заново. Читайте по одному блоку в файл. Номер произносить не нужно. Цветная гласная отмечает ударение.</li>
+<li>Держите одинаковое расстояние до микрофона. Делайте паузу в две секунды между фразами. После оговорки помолчите две секунды и повторите предложение целиком. В конце оставьте ещё две секунды тишины.</li>
+<li>API читается «эй пи ай», DLP — «ди эл пи», JSON — «джейсон», CSV — «си эс ви», README — «ридми». Произносите «ё» отчётливо.</li>
+<li>Не сворачивайте и не обновляйте страницу во время записи. Храните исходные WAV без конвертации. Отложите pilot.wav и control.wav отдельно от файлов 01.wav–10.wav.</li>
+</ol></details>
+</main>
+<script>
+'use strict';
+const blocks=__BLOCKS__;
+const $=id=>document.getElementById(id);
+const clock=s=>[Math.floor(s/60),Math.floor(s%60)].map(n=>String(n).padStart(2,'0')).join(':');
+let index=0, line=0, live=null, dirty=0;
+function promptLine(n){
+  const [filename,label,rows]=blocks[index];
+  line=Math.min(rows.length-1,Math.max(0,n));
+  $('file').textContent=filename;
+  $('label').textContent='ФРАЗА '+rows[line][0]+'　·　'+(line+1)+' / '+rows.length;
+  const target=$('current');
+  target.replaceChildren();
+  for(const part of rows[line][1].split(/(\+.)/u)){
+    if(part.startsWith('+')){
+      const mark=document.createElement('mark');
+      mark.textContent=part.slice(1)+(part.toLowerCase()==='+ё'?'':'\u0301');
+      target.append(mark);
+    }else target.append(part);
+  }
+  $('following').textContent=line+1<rows.length?'Далее　'+rows[line+1][1].replace(/\+(.)/gu,'$1\u0301'):
+      'Конец блока. После фразы подождите две секунды и нажмите «Стоп».';
+  $('back').disabled=line===0;
+  $('next').disabled=line+1===rows.length;
+}
+function choose(){
+  index=Number($('group').value);
+  $('heading').textContent=index===0?'Пробная запись':index===11?'Контрольная запись':'Основная запись';
+  $('instructions').textContent=index===0?'Начните с трёх фраз. Проверьте звук в pilot.wav перед записью всех блоков.':
+    index===11?'Эти 15 фраз нужны для сравнения голосов. Сохраните control.wav отдельно.':
+    'Запишите 30 фраз в один файл. Выдерживайте паузу в две секунды между фразами.';
+  promptLine(0);
+}
+blocks.forEach((b,i)=>$('group').append(new Option(b[1],String(i))));
+$('group').value='0';
+$('group').onchange=()=>{
+  choose();$('group').blur();
+  $('warning').textContent='';
+  $('hint').textContent='Выбран файл '+blocks[index][0]+'. После остановки скачайте запись.';
+  $('timer').textContent='00:00';
+};
+$('back').onclick=()=>promptLine(line-1);
+$('next').onclick=()=>promptLine(line+1);
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target.closest('audio,select,input,textarea,summary,a'))return;
+  if(e.key===' '&&e.target.closest('button'))return;
+  if([' ','ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault();promptLine(line+(e.key==='ArrowLeft'?-1:1));
+  }
+});
+choose();
+
+// Move PCM conversion off the UI thread. The output port deliberately stays silent.
+function captureModule(){
+  class PCM extends AudioWorkletProcessor{
+    constructor(){
+      super();this.open=true;this.allocate();
+      this.port.onmessage=()=>{
+        this.open=false;this.flush();this.port.postMessage({done:true});
+      };
+    }
+    allocate(){this.buf=new DataView(new ArrayBuffer(8192));this.pos=0;this.peak=0}
+    flush(){
+      if(!this.pos)return;
+      const bytes=this.pos===8192?this.buf.buffer:this.buf.buffer.slice(0,this.pos);
+      this.port.postMessage({bytes,peak:this.peak},[bytes]);
+      this.allocate();
+    }
+    process(inputs){
+      if(!this.open)return false;
+      const ch=inputs[0]?.[0];
+      if(ch)for(let k=0;k<ch.length;k++){
+        const v=Math.max(-1,Math.min(1,ch[k]));
+        this.peak=Math.max(this.peak,Math.abs(v));
+        this.buf.setInt16(this.pos,Math.round(v*(v<0?32768:32767)),true);
+        this.pos+=2;
+        if(this.pos===8192)this.flush();
+      }
+      return true;
+    }
+  }
+  registerProcessor('pcm-input',PCM);
+}
+async function loadWorklet(ctx){
+  // Chromium can refuse module loaders on file:// origins. Keep raw PCM
+  // capture available there without requiring an HTTP server.
+  if(location.protocol==='file:'||!window.AudioWorkletNode||!ctx.audioWorklet)return false;
+  const url=URL.createObjectURL(new Blob(['('+captureModule.toString()+')();'],{type:'text/javascript'}));
+  try{await ctx.audioWorklet.addModule(url);return true}
+  catch{return false}
+  finally{URL.revokeObjectURL(url)}
+}
+function localNode(ctx,ondata){
+  const node=ctx.createScriptProcessor(4096,1,1);
+  node.onaudioprocess=e=>{
+    e.outputBuffer.getChannelData(0).fill(0);
+    const ch=e.inputBuffer.getChannelData(0);
+    const view=new DataView(new ArrayBuffer(ch.length*2));
+    let peak=0;
+    for(let i=0;i<ch.length;i++){
+      const v=Math.max(-1,Math.min(1,ch[i]));
+      peak=Math.max(peak,Math.abs(v));
+      view.setInt16(i*2,Math.round(v*(v<0?32768:32767)),true);
+    }
+    ondata({bytes:view.buffer,peak});
+  };
+  return node;
+}
+function toWave(parts,frames,rate){
+  const bytes=frames*2;
+  const header=new DataView(new ArrayBuffer(44));
+  function tag(at,name){for(let i=0;i<name.length;i++)header.setUint8(at+i,name.charCodeAt(i))}
+  const u32=(i,n)=>header.setUint32(i,n,true);
+  const u16=(i,n)=>header.setUint16(i,n,true);
+  tag(0,'RIFF');u32(4,36+bytes);tag(8,'WAVE');tag(12,'fmt ');u32(16,16);
+  u16(20,1);u16(22,1);u32(24,rate);u32(28,rate*2);u16(32,2);u16(34,16);
+  tag(36,'data');u32(40,bytes);
+  return new Blob([header,...parts],{type:'audio/wav'});
+}
+function showTake(s){
+  const href=URL.createObjectURL(toWave(s.parts,s.frames,s.rate));
+  const take=document.createElement('div'), audio=document.createElement('audio'), download=document.createElement('a');
+  audio.src=href;audio.controls=true;audio.preload='metadata';
+  download.href=href;download.download=s.name;download.className='download';
+  download.textContent='Скачать '+s.name;
+  dirty++;
+  download.addEventListener('click',()=>{dirty--},{once:true});
+  take.className='take';
+  take.append(clock(s.frames/s.rate)+' · '+s.rate/1000+' кГц',audio,download);
+  if($('warning').textContent){
+    const note=document.createElement('small');
+    note.style.cssText='flex-basis:100%;color:#ffdc8c';
+    note.textContent=s.name+' · '+$('warning').textContent;
+    take.append(note);
+  }
+  $('takes').prepend(take);
+  $('results').hidden=false;
+}
+function release(s){
+  clearTimeout(s.limit);clearTimeout(s.watch);
+  if(s.node){
+    if(s.node.port){s.node.port.onmessage=null;s.node.port.close()}
+    else s.node.onaudioprocess=null;
+    s.node.disconnect();
+  }
+  if(s.input)s.input.disconnect();
+  if(s.stream)for(const track of s.stream.getTracks())track.stop();
+  if(s.ctx&&s.ctx.state!=='closed')s.ctx.close().catch(()=>{});
+}
+function finish(s,message=''){
+  if(live!==s)return;
+  live=null;
+  release(s);
+  $('status').className='';
+  $('status').textContent='Микрофон выключен';
+  $('record').disabled=$('group').disabled=false;
+  $('stop').disabled=true;
+  $('mask').style.transform='translateX(0%)';
+  $('levelText').textContent='−∞ дБ';
+  $('warning').textContent=message||s.warning||'';
+  if(s.frames){
+    showTake(s);
+    $('timer').textContent=clock(s.frames/s.rate);
+    $('hint').textContent='Готово. Прослушайте и скачайте '+s.name+' ниже.';
+  }else $('hint').textContent='Запись не получена. Проверьте микрофон и повторите попытку.';
+}
+function stop(message=''){
+  const s=live;
+  if(!s||s.ending)return;
+  s.ending=true;
+  $('stop').disabled=true;
+  $('status').textContent='Завершение записи…';
+  if(!s.node){finish(s,message);return}
+  if(message)s.warning=message;
+  if(!s.node.port){
+    // Let the final pending audio buffer arrive before releasing the stream.
+    s.watch=setTimeout(()=>finish(s),350);
+    return;
+  }
+  s.watch=setTimeout(()=>finish(s,'Запись прервана. Проверьте конец файла и повторите блок.'),1800);
+  s.node.port.postMessage('stop');
+}
+async function start(){
+  if(live)return;
+  if(!navigator.mediaDevices?.getUserMedia||!window.AudioContext){
+    $('warning').textContent='Для прямой записи откройте этот HTML-файл в актуальной версии Chrome или Edge на компьютере.';
+    return;
+  }
+  $('record').blur();
+  document.querySelectorAll('audio').forEach(player=>player.pause());
+  $('record').disabled=$('group').disabled=true;
+  $('warning').textContent='';
+  $('timer').textContent='00:00';
+  $('status').textContent='Подключение микрофона…';
+  $('hint').textContent='Разрешите доступ к микрофону и дождитесь индикатора записи.';
+  const s=live={parts:[],frames:0,name:blocks[index][0]};
+  try{
+    s.ctx=new AudioContext({sampleRate:48000});
+    s.rate=s.ctx.sampleRate;
+    await s.ctx.resume();
+    const worklet=await loadWorklet(s.ctx);
+    if(live!==s)return;
+    const source=await navigator.mediaDevices.getUserMedia({video:false,audio:{
+      sampleRate:{ideal:48000},channelCount:{ideal:1},echoCancellation:false,noiseSuppression:false,autoGainControl:false
+    }});
+    if(live!==s){source.getTracks().forEach(t=>t.stop());return}
+    s.stream=source;
+    const track=source.getAudioTracks()[0];
+    const cfg=track.getSettings();
+    if(cfg.autoGainControl||cfg.echoCancellation||cfg.noiseSuppression){
+      finish(s,'Микрофон оставил включёнными эффекты. Отключите их в настройках устройства или выберите другой вход.');
+      return;
+    }
+    s.input=s.ctx.createMediaStreamSource(source);
+    const receive=({bytes,peak,done})=>{
+      if(live!==s)return;
+      if(done){finish(s);return}
+      s.parts.push(bytes);
+      s.frames+=bytes.byteLength/2;
+      if(s.ending&&!s.node.port){queueMicrotask(()=>finish(s));return}
+      const db=20*Math.log10(Math.max(1e-6,peak));
+      const seconds=s.frames/s.rate;
+      $('timer').textContent=clock(seconds);
+      $('levelText').textContent=db<=-90?'−∞ дБ':Math.round(db)+' дБ';
+      $('mask').style.transform='translateX('+Math.max(0,100+db*100/60)+'%)';
+      if(peak>=.999){
+        s.warning='Пик достиг предела. Уменьшите усиление микрофона или отодвиньтесь и повторите блок.';
+        $('warning').textContent=s.warning;
+      }
+      if(!s.ending)$('hint').textContent=seconds<3?
+        'Оставьте тишину. Начинайте через '+Math.ceil(3-seconds)+' с.':
+        'Читайте. Между фразами выдерживайте две секунды. При оговорке повторите фразу целиком.';
+      if(seconds>=1200)stop('Достигнут предел 20 минут. Проверьте и скачайте получившийся файл.');
+    };
+    if(worklet){
+      s.node=new AudioWorkletNode(s.ctx,'pcm-input',{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
+      s.node.port.onmessage=e=>receive(e.data);
+      s.node.onprocessorerror=()=>{if(live===s)finish(s,'Захват прерван. Повторите запись.')};
+    }else s.node=localNode(s.ctx,receive);
+    track.onended=()=>{if(live===s)stop('Микрофон отключён. Проверьте полноту записи.')};
+    track.onmute=()=>{if(live===s)stop('Сигнал прерван. Проверьте вход и повторите запись.')};
+    promptLine(0);
+    s.input.connect(s.node);
+    s.node.connect(s.ctx.destination);
+    $('status').className='active';
+    $('status').textContent='Идёт запись · '+s.name;
+    $('stop').disabled=false;
+    $('hint').textContent='Оставьте три секунды тишины.';
+    if(cfg.sampleRate&&cfg.sampleRate!==s.rate){
+      $('warning').textContent='Вход '+cfg.sampleRate+' Гц, WAV '+s.rate+' Гц. Для записи без пересчёта выберите на устройстве 48 кГц.';
+    }
+    s.limit=setTimeout(()=>{if(!s.frames&&live===s)stop('От микрофона нет данных. Проверьте вход.')},5000);
+  }catch(e){
+    finish(s,e.name==='NotAllowedError'?'Доступ к микрофону закрыт. Разрешите его в настройках браузера.':
+      'Не удалось включить запись. Проверьте микрофон и откройте файл в Chrome или Edge. Код '+e.name+'.');
+  }
+}
+$('record').onclick=start;
+$('stop').onclick=()=>stop();
+document.addEventListener('play',e=>{if(live&&e.target.tagName==='AUDIO')e.target.pause()},true);
+window.addEventListener('beforeunload',event=>{
+  if(live||dirty){event.preventDefault();event.returnValue=true}
+});
+window.addEventListener('pagehide',()=>{if(live)finish(live,'Запись прервана при уходе со страницы.')});
+</script>
+</html>

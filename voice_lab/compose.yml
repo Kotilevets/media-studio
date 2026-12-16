@@ -1,0 +1,33 @@
+name: media-studio-voice-lab
+services:
+  voice:
+    build: .
+    init: true
+    working_dir: /lab
+    entrypoint: [python, -B, /lab/voice_lab/worker.py]
+    environment:
+      V2_NO_CLOUD: "1"
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      XDG_CACHE_HOME: /lab/workspace/voice-lab/cache
+      TMPDIR: /lab/workspace/voice-lab/temp
+    volumes:
+      - .:/lab/voice_lab:ro
+      - ../workspace/voice-lab:/lab/workspace/voice-lab
+      - gpu-lock:/gpu-lock
+    networks: [studio]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+networks:
+  studio:
+    external: true
+    name: media-studio_default
+volumes:
+  gpu-lock:
+    external: true
+    name: media-studio_gpu-lock

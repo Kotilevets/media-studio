@@ -1,0 +1,390 @@
+{
+  "project_slug": "motion-library",
+  "mode": "remotion",
+  "fps": 30,
+  "pause_ms": 0,
+  "scenes": [
+    {
+      "id": "title",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "title",
+        "title": "От вопроса до выборки",
+        "subtitle": "Как устроен учебный обзор литературы"
+      }
+    },
+    {
+      "id": "chapter",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "chapter",
+        "title": "Что попадёт в обзор",
+        "index": 1,
+        "subtitle": "Выбор критериев до начала поиска"
+      }
+    },
+    {
+      "id": "quote",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "quote",
+        "title": "Какие работы отвечают на наш вопрос?",
+        "subtitle": "Вопрос для обсуждения"
+      }
+    },
+    {
+      "id": "definition",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "definition",
+        "title": "Критерий включения",
+        "subtitle": "Условие, по которому мы решаем, подходит ли работа для обзора."
+      }
+    },
+    {
+      "id": "flow",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "flow",
+        "title": "Как устроен отбор",
+        "items": [
+          { "label": "Поиск", "detail": "Найти публикации" },
+          { "label": "Проверка", "detail": "Убрать дубликаты" },
+          { "label": "Отбор", "detail": "Прочитать полные тексты" },
+          { "label": "Синтез", "detail": "Сопоставить результаты" }
+        ]
+      }
+    },
+    {
+      "id": "timeline",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "timeline",
+        "title": "Дневник поиска",
+        "items": [
+          { "label": "1 марта", "detail": "Составили запрос" },
+          { "label": "4 марта", "detail": "Проверили полноту выдачи" },
+          { "label": "7 марта", "detail": "Зафиксировали список работ" }
+        ],
+        "subtitle": "Учебный пример на условных данных"
+      }
+    },
+    {
+      "id": "architecture",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "architecture",
+        "title": "Как запрос проходит через систему",
+        "items": [
+          { "label": "Клиент", "detail": "Передаёт поисковую строку" },
+          { "label": "Обработчик", "detail": "Выбирает коллекции" },
+          { "label": "Индекс", "detail": "Возвращает найденные записи" },
+          { "label": "Журнал", "detail": "Сохраняет параметры запроса" }
+        ],
+        "links": [
+          { "from": 0, "to": 1 },
+          { "from": 1, "to": 2 },
+          { "from": 2, "to": 1 },
+          { "from": 1, "to": 3 }
+        ]
+      }
+    },
+    {
+      "id": "code",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "code",
+        "title": "Проверка даты публикации",
+        "lines": [
+          "def include(record, start_year):",
+          "    year = record.get(\"year\")",
+          "    return year is not None and year >= start_year"
+        ],
+        "highlight": 3
+      }
+    },
+    {
+      "id": "diff",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "diff",
+        "title": "Граничный год тоже входит в выборку",
+        "lines": [
+          " def include(record, start_year):",
+          "     year = record.get(\"year\")",
+          "-    return year is not None and year > start_year",
+          "+    return year is not None and year >= start_year"
+        ]
+      }
+    },
+    {
+      "id": "terminal",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "terminal",
+        "title": "Проверка на границе диапазона",
+        "lines": [
+          "$ python -c \"print(2020 > 2020)\"",
+          "False",
+          "",
+          "$ python -c \"print(2020 >= 2020)\"",
+          "True"
+        ]
+      }
+    },
+    {
+      "id": "chart",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "chart",
+        "title": "Поисковая выдача",
+        "subtitle": "Учебный пример на условных данных",
+        "data": [
+          { "label": "Коллекция А", "value": 52 },
+          { "label": "Коллекция Б", "value": 40 },
+          { "label": "Коллекция В", "value": 28 }
+        ]
+      }
+    },
+    {
+      "id": "comparison",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "comparison",
+        "title": "Удаление дубликатов",
+        "subtitle": "Учебный пример на условных данных",
+        "data": [
+          { "label": "До проверки", "value": 120 },
+          { "label": "После проверки", "value": 96 }
+        ]
+      }
+    },
+    {
+      "id": "funnel",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "funnel",
+        "title": "Сколько записей остаётся",
+        "subtitle": "Учебный пример на условных данных",
+        "data": [
+          { "label": "Найдено записей", "value": 120 },
+          { "label": "После снятия дублей", "value": 96 },
+          { "label": "После просмотра аннотаций", "value": 32 },
+          { "label": "В итоговой выборке", "value": 18 }
+        ]
+      }
+    },
+    {
+      "id": "prisma",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "prisma",
+        "title": "На каком этапе исключили записи",
+        "subtitle": "Учебный пример на условных данных",
+        "data": [
+          { "label": "Найдено записей", "value": 120 },
+          { "label": "После снятия дублей", "value": 96 },
+          { "label": "После просмотра аннотаций", "value": 32 },
+          { "label": "В итоговой выборке", "value": 18 }
+        ]
+      }
+    },
+    {
+      "id": "formula",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "formula",
+        "title": "Доля включённых работ",
+        "expression": "p = n / N × 100 %",
+        "subtitle": "n обозначает число включённых работ, N обозначает число найденных записей."
+      }
+    },
+    {
+      "id": "kpi",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "kpi",
+        "title": "Доля включённых работ",
+        "subtitle": "Учебный пример на условных данных",
+        "data": [
+          { "label": "Из 120 найденных работ в обзор вошло 18", "value": 15 }
+        ],
+        "unit": "%"
+      }
+    },
+    {
+      "id": "matrix",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "matrix",
+        "title": "Сравнение методик",
+        "subtitle": "Учебный пример на условных данных",
+        "columns": [
+          "Инструмент",
+          "Период",
+          "Формат"
+        ],
+        "rows": [
+          "Исследование А",
+          "Исследование Б"
+        ],
+        "cells": [
+          [
+            "Анкета",
+            "Один месяц",
+            "Очно"
+          ],
+          [
+            "Интервью",
+            "Две недели",
+            "Онлайн"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "heatmap",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "heatmap",
+        "title": "Темы по годам",
+        "subtitle": "Условные данные. Чем ярче ячейка, тем больше работ.",
+        "columns": [
+          "2022",
+          "2023",
+          "2024"
+        ],
+        "rows": [
+          "Внимание",
+          "Мотивация",
+          "Память"
+        ],
+        "cells": [
+          [
+            3,
+            1,
+            0
+          ],
+          [
+            1,
+            2,
+            4
+          ],
+          [
+            2,
+            2,
+            3
+          ]
+        ]
+      }
+    },
+    {
+      "id": "line",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "line",
+        "title": "Сколько работ просмотрено",
+        "subtitle": "Учебный пример на условных данных",
+        "axes": [
+          "День",
+          "Всего работ"
+        ],
+        "data": [
+          { "label": "Пн", "value": 5 },
+          { "label": "Вт", "value": 23 },
+          { "label": "Ср", "value": 37 },
+          { "label": "Чт", "value": 75 },
+          { "label": "Пт", "value": 96 }
+        ]
+      }
+    },
+    {
+      "id": "scatter",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "scatter",
+        "title": "Объём текста и время чтения",
+        "subtitle": "Условные данные. Для каждой работы указаны страницы и минуты.",
+        "axes": [
+          "Объём, стр.",
+          "Время, мин"
+        ],
+        "data": [
+          { "label": "Работа А", "value": 15, "x": 4 },
+          { "label": "Работа Б", "value": 29, "x": 8 },
+          { "label": "Работа В", "value": 22, "x": 12 },
+          { "label": "Работа Г", "value": 42, "x": 17 }
+        ]
+      }
+    },
+    {
+      "id": "network",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "network",
+        "title": "Общие темы исследований",
+        "subtitle": "Условные данные. Линия соединяет темы, рассмотренные в одной работе.",
+        "items": [
+          { "label": "Внимание" },
+          { "label": "Чтение" },
+          { "label": "Память" },
+          { "label": "Мотивация" },
+          { "label": "Контекст" }
+        ],
+        "links": [
+          { "from": 0, "to": 1 },
+          { "from": 0, "to": 2 },
+          { "from": 1, "to": 2 },
+          { "from": 2, "to": 3 },
+          { "from": 3, "to": 4 },
+          { "from": 4, "to": 1 }
+        ]
+      }
+    },
+    {
+      "id": "roadmap",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "roadmap",
+        "title": "План повторной проверки",
+        "items": [
+          { "label": "Протокол", "detail": "Уточнить критерии" },
+          { "label": "Запросы", "detail": "Обновить поисковую выдачу" },
+          { "label": "Выборка", "detail": "Сверить решения экспертов" }
+        ]
+      }
+    },
+    {
+      "id": "orbit",
+      "silent": true,
+      "duration_sec": 4,
+      "motion": {
+        "template": "orbit",
+        "title": "Что можно воспроизвести?",
+        "subtitle": "Сохраните запрос, критерии отбора и журнал решений."
+      }
+    }
+  ]
+}

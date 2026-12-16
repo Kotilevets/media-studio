@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { safePath, readJson, writeJson, run, probe, isMain } from './common.mjs';
 import { motionSource } from './motion.mjs';
+import { smartCameraFilter } from './camera.mjs';
 
 // libass sizes SRT text against a 288-line canvas, so FontSize 12 is about
 // 45 px in 1080p (FontSize 22 was 82 px and hid a third of the interface).
@@ -115,7 +116,8 @@ export async function compose(plan) {
   let actions = { actions: [], viewport: { width: 1920, height: 1080 } };
   if (plan.actions_json) actions = await readJson(plan.actions_json);
   const fps = plan.fps === 60 ? 60 : 30;
-  const zoom = plan.zoom_on_clicks !== false && (!full || actions.actions?.length)
+  const zoom = plan.camera === 'smart' ? smartCameraFilter(actions.actions, actions.viewport, fps, full, duration)
+    : plan.camera !== 'off' && plan.zoom_on_clicks !== false && (!full || actions.actions?.length)
     ? zoomFilter(actions.actions, actions.viewport, fps, full)
     : full ? 'null' : `scale=1728:972,fps=${fps}`;
   // Title plates are drawn on the product window before the rounded mask, so
@@ -133,7 +135,12 @@ export async function compose(plan) {
   filter += full ? ',format=yuv420p[framed]'
     : ',format=rgba[fg];[2:v]format=gray[mask];[fg][mask]alphamerge[rounded];[1:v][rounded]overlay=96:54:shortest=1,format=yuv420p[framed]';
   let previous = 'framed';
-  if (plan.burn_subtitles && plan.subtitles_srt) {
+  if (plan.burn_subtitles && plan.captions_ass) {
+    const subtitleFile = await safePath(path.join(directory, 'captions.ass'));
+    await fs.writeFile(subtitleFile, plan.captions_ass);
+    filter += `;[${previous}]ass=filename=${subtitleFile}[captioned]`;
+    previous = 'captioned';
+  } else if (plan.burn_subtitles && plan.subtitles_srt) {
     const subtitleFile = await safePath(path.join(directory, 'captions.srt'));
     await fs.copyFile(await safePath(plan.subtitles_srt, { mustExist: true }), subtitleFile);
     filter += `;[${previous}]subtitles=filename=${subtitleFile}:force_style='${SUBTITLE_STYLE}'[captioned]`;

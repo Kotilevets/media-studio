@@ -1,0 +1,6 @@
+# Install in the data preparation environment, separate from inference and training.
+numpy>=1.26,<3
+scipy>=1.12,<2
+soundfile==0.13.1
+faster-whisper==1.2.1
+ruaccent==1.6.0

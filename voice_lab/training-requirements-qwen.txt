@@ -1,0 +1,13 @@
+# Install matching CUDA torch and torchaudio 2.8.0 first.
+# FlashAttention 2 builds against that installation in a separate step.
+torch==2.8.0
+torchaudio==2.8.0
+qwen-tts==0.1.1
+transformers==4.57.3
+accelerate==1.12.0
+huggingface-hub==0.36.0
+packaging
+psutil
+ninja
+setuptools
+wheel

@@ -9,6 +9,8 @@ import { WORKSPACE, safePath, projectDir, slug, run, gpuRun, probe, readJson, wr
 
 import { fileHash, atomicJson, optionalJson } from '../studio/helpers/artifact-cache.mjs';
 import { generateAudio } from '../studio/helpers/audio-pipeline.mjs';
+import { inspectVideo } from '../studio/helpers/quality.mjs';
+import { alignWords } from '../studio/helpers/word-timing.mjs';
 import { localFetch } from '../studio/helpers/local-http.mjs';
 import { selectCaptureScenes } from '../studio/helpers/capture-plan.mjs';
 
@@ -57,7 +59,8 @@ export async function ttsGenerate(args) {
   const directory = await projectDir(args.project_slug);
   let failure;
   try {
-    return await generateAudio(directory, args, { providerIdentity,
+    return await generateAudio(directory, args, { providerIdentity, unload: unloadTts,
+      alignWords: task => alignWords(task, task.mode),
       synthesize: (scene, settings, output) => saveSpeech(scene, settings.voice, settings.language, output) });
   } catch (error) { failure = error; throw error; }
   finally {
@@ -87,6 +90,9 @@ export async function captureUi(args) {
       ...(step.at_sec === undefined || !step.scene_id ? {} : { at_sec: step.at_sec - (previous.timing_starts[step.scene_id] || 0) + (timing.scenes.find(scene => scene.id === step.scene_id)?.start_sec || 0) }) }));
     plan.timing_starts = Object.fromEntries(timing.scenes.map(scene => [scene.id, scene.start_sec]));
   }
+  if (partial && args.privacy_masks && JSON.stringify(args.privacy_masks) !== JSON.stringify(previous?.privacy_masks || []))
+    throw new Error('Recapture the full video when changing privacy masks');
+  if (plan.privacy_masks?.length && plan.script_path) throw new Error('Use declarative steps with privacy masks');
   let nextSteps;
   if (partial) {
     const selection = selectCaptureScenes(previous, args, timing);
@@ -217,7 +223,19 @@ export async function buildSlidev(args) {
   const format = args.action === 'export_pdf' ? 'pdf' : 'png';
   const destination = await safePath(path.join(output, format === 'pdf' ? 'slides.pdf' : 'png'));
   await gpuRun('slidev', ['export', slides, '--format', format, '--output', destination], { cwd });
+  if (format === 'pdf') {
+    const quality = await checkPdf(destination);
+    if (quality.error_pages.length) throw new Error('Slidev error on pages '+quality.error_pages.join(', '));
+    return { output_path:destination, quality };
+  }
   return { output_path: destination };
+}
+
+async function checkPdf(file) {
+  const { stdout } = await gpuRun('pdftotext', ['-layout', file, '-'], {maxOutput:10_000_000});
+  const error_pages = stdout.split('\f').flatMap((text,index) =>
+    /An\s+error\s+occurred\s+on\s+this\s+slide/i.test(text) ? [index+1] : []);
+  return { error_pages, visual_review:'required' };
 }
 
 const LOCAL_ONLY_NOTE = `
@@ -334,28 +352,35 @@ export async function inspectMedia(args) {
   const directory = await safePath(path.join('.inspect', key));
   await fs.mkdir(directory, { recursive: true });
   const images = [];
+  let quality;
   await unloadTts();
   if (path.extname(file).toLowerCase() === '.pdf') {
+    if (args.timestamps_sec || args.scene_ids) throw new Error('For PDF use pages');
     const output = await run('pdfinfo', [file]);
     const pages = Number(output.stdout.match(/^Pages:\s+(\d+)/m)?.[1]);
     if (!pages) throw new Error('Could not read PDF page count');
-    const count = Math.min(pages, args.frame_count);
+    if (args.pages?.some(n=>n>pages)) throw new Error('Page outside the PDF');
+    if (args.quality_check) quality=await checkPdf(file);
+    const count = args.pages?.length || Math.min(pages, args.frame_count);
     for (let index = 0; index < count; index++) {
-      const pageNumber = count === 1 ? 1 : Math.round(1 + index * (pages - 1) / (count - 1));
+      const pageNumber = args.pages?.[index] ?? (count === 1 ? 1 : Math.round(1 + index * (pages - 1) / (count - 1)));
       const prefix = await safePath(path.join(directory, `page-${pageNumber}`));
       await gpuRun('pdftoppm', ['-f', String(pageNumber), '-l', String(pageNumber), '-singlefile', '-scale-to', '1280', '-png', file, prefix]);
       images.push({ file_path: `${prefix}.png`, page: pageNumber });
     }
   } else if (path.extname(file).toLowerCase() === '.mp4') {
     const media = await probe(file);
-    for (let index = 0; index < args.frame_count; index++) {
-      const timestamp = args.frame_count === 1 ? media.duration / 2 : index * Math.max(0, media.duration - 0.1) / (args.frame_count - 1);
+    if (args.pages) throw new Error('pages applies to PDF only');
+    const report = await inspectVideo(file,media,args,directory);
+    quality = report.quality;
+    for (const [index,sample] of report.samples.entries()) {
+      const timestamp = sample.t_sec;
       const png = await safePath(path.join(directory, `frame-${index + 1}.png`));
       await gpuRun('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(timestamp), '-i', file, '-frames:v', '1', '-vf', 'scale=1280:-2', png]);
-      images.push({ file_path: png, t_sec: timestamp });
+      images.push({ file_path: png, ...sample });
     }
   } else throw new Error('inspect_media accepts MP4 or PDF');
-  return { files: images, content: await Promise.all(images.map(async image => ({ type: 'image', mimeType: 'image/png', data: (await fs.readFile(image.file_path)).toString('base64') }))) };
+  return { files: images, quality, content: await Promise.all(images.map(async image => ({ type: 'image', mimeType: 'image/png', data: (await fs.readFile(image.file_path)).toString('base64') }))) };
 }
 
 export async function shutdownPreviews() {

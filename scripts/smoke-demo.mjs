@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { localFetch } from '../studio/helpers/local-http.mjs';
 
-const client = new Client({ name: 'media-studio-smoke', version: '2.0.0' });
+const client = new Client({ name: 'media-studio-smoke', version: '2.4.0' });
 const transport = new StreamableHTTPClientTransport(new URL('http://127.0.0.1:8090/mcp'), {
   fetch: localFetch,
   requestInit: { headers: process.env.STUDIO_MCP_TOKEN ? { Authorization: `Bearer ${process.env.STUDIO_MCP_TOKEN}` } : {} },
@@ -10,15 +10,15 @@ const transport = new StreamableHTTPClientTransport(new URL('http://127.0.0.1:80
 await client.connect(transport);
 try {
   const tools = await client.listTools();
-  if (tools.tools.length !== 6) throw new Error('Expected six MCP tools');
+  if (tools.tools.length !== 7) throw new Error('Expected seven MCP tools');
   if (process.argv.includes('--check-mcp')) {
     const render = tools.tools.find(tool => tool.name === 'render_video')?.inputSchema.properties;
-    if (!render?.mode?.enum?.includes('remotion') || !render?.scenes?.items?.properties?.effects) {
-      throw new Error('The active server does not expose Media Studio 2.0 scene controls');
+    if (!render?.mode?.enum?.includes('remotion') || !render?.scenes?.items?.properties?.effects || !render.camera || !tools.tools.some(t=>t.name==='plan_video')) {
+      throw new Error('The active server does not expose Media Studio 2.4 scene controls');
     }
     const rejected = await client.callTool({ name: 'inspect_media', arguments: { file_path: '/etc/passwd' } });
     if (!rejected.isError) throw new Error('Path isolation check failed');
-    console.log('OK: MCP handshake, six tools and path isolation');
+    console.log('OK: MCP handshake, seven tools and path isolation');
   } else {
     const project_slug = 'first-demo';
     const call = async (name, args) => {

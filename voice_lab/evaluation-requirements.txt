@@ -1,0 +1,5 @@
+numpy>=1.26,<3
+scipy>=1.12,<2
+soundfile==0.13.1
+faster-whisper==1.2.1
+sherpa-onnx==1.12.29
